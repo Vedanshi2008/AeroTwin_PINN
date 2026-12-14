@@ -12,15 +12,13 @@ from backend.physics.pde_residual import (
 
 class AnalyticalHeatModel(nn.Module):
     """
-    Analytical temperature function:
+    T(x, y, t) = x² + y² + 4*alpha*t
 
-    T(x,y,z,t) = x² + y² + z² + 6*alpha*t
+    T_t = 4*alpha
+    T_xx = 2
+    T_yy = 2
 
-    Therefore:
-        dT/dt = 6*alpha
-        Laplacian(T) = 6
-
-    Expected PDE residual = 0.
+    Expected residual = 0.
     """
 
     def __init__(self, time_coefficient):
@@ -30,86 +28,70 @@ class AnalyticalHeatModel(nn.Module):
     def forward(self, points):
         x = points[:, 0:1]
         y = points[:, 1:2]
-        z = points[:, 2:3]
-        t = points[:, 3:4]
+        t = points[:, 2:3]
 
-        return (
-            x**2 + y**2 + z**2
-            + self.time_coefficient * t
-        )
+        return x**2 + y**2 + self.time_coefficient * t
 
 
 class TestHeatEquationResidual(unittest.TestCase):
 
     def setUp(self):
-        self.alpha = 0.5
+        self.alpha = 5e-6
 
         self.points = torch.tensor(
             [
-                [0.2, 0.3, 0.4, 0.1],
-                [0.5, 0.1, 0.2, 0.2],
-                [0.7, 0.6, 0.3, 0.3],
+                [0.02, 0.01, 1.0],
+                [0.05, 0.03, 2.0],
+                [0.07, 0.04, 3.0],
             ],
             dtype=torch.float32,
         )
 
     def test_zero_pde_residual(self):
-        model = AnalyticalHeatModel(
-            time_coefficient=6 * self.alpha
-        )
+        model = AnalyticalHeatModel(4 * self.alpha)
 
         residual = heat_equation_residual(
-            model,
-            self.points,
-            self.alpha,
+            model, self.points, self.alpha
         )
 
-        expected = torch.zeros_like(residual)
-
         self.assertTrue(
-            torch.allclose(residual, expected, atol=1e-6)
+            torch.allclose(
+                residual,
+                torch.zeros_like(residual),
+                atol=1e-10,
+            )
         )
 
     def test_nonzero_pde_residual(self):
-        model = AnalyticalHeatModel(time_coefficient=4.0)
+        model = AnalyticalHeatModel(time_coefficient=1e-4)
 
         residual = heat_equation_residual(
-            model,
-            self.points,
-            self.alpha,
+            model, self.points, self.alpha
         )
 
-        expected = torch.ones_like(residual)
+        expected = torch.full_like(residual, 8e-5)
 
         self.assertTrue(
-            torch.allclose(residual, expected, atol=1e-6)
+            torch.allclose(residual, expected, atol=1e-8)
         )
 
     def test_pde_loss(self):
-        model = AnalyticalHeatModel(
-            time_coefficient=6 * self.alpha
-        )
+        model = AnalyticalHeatModel(4 * self.alpha)
 
         loss = heat_equation_loss(
-            model,
-            self.points,
-            self.alpha,
+            model, self.points, self.alpha
         )
 
-        self.assertAlmostEqual(loss.item(), 0.0, places=6)
+        self.assertLess(loss.item(), 1e-15)
 
     def test_invalid_input_shape(self):
-        model = AnalyticalHeatModel(
-            time_coefficient=6 * self.alpha
-        )
+        model = AnalyticalHeatModel(4 * self.alpha)
 
-        invalid_points = torch.rand(5, 3)
+        invalid_points = torch.rand(5, 4)
 
         with self.assertRaises(ValueError):
             heat_equation_residual(
-                model,
-                invalid_points,
-                self.alpha,
+                model, invalid_points, self.alpha
             )
 
 

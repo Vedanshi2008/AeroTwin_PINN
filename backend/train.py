@@ -1,8 +1,20 @@
+
 import torch
-from models.pinn_model import ThermalPINN
+
+from backend.models.pinn_model import ThermalPINN
+
 
 if __name__ == "__main__":
+
+    # Initialize the 2D Thermal PINN model
     model = ThermalPINN()
-    sample_input = torch.rand((10, 4))  # [x, y, z, t]
+
+    # Sample input: [x, y, t]
+    sample_input = torch.rand((10, 3))
+
+    # Forward pass
     output = model(sample_input)
-    print("AeroTwin PINN initialized. Output shape:", output.shape)
+
+    print("AeroTwin 2D PINN initialized successfully.")
+    print("Input shape:", sample_input.shape)
+    print("Output shape:", output.shape)

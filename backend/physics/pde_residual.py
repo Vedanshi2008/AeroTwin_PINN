@@ -3,7 +3,7 @@ import torch
 
 
 def _compute_derivative(output, inputs):
-    """Compute the gradient of output with respect to inputs."""
+    """Compute derivatives using PyTorch autograd."""
     return torch.autograd.grad(
         outputs=output.sum(),
         inputs=inputs,
@@ -13,21 +13,21 @@ def _compute_derivative(output, inputs):
 
 def heat_equation_residual(model, points, alpha):
     """
-    Calculate the 3D transient heat equation residual.
+    Calculate the 2D transient heat equation residual.
 
     Inputs:
-        model: PINN model predicting temperature.
-        points: Tensor [N, 4] containing [x, y, z, t].
-        alpha: Positive thermal diffusivity.
+        model: PINN predicting temperature.
+        points: Tensor [N, 3] containing [x, y, t].
+        alpha: Thermal diffusivity in m^2/s.
 
-    Heat equation:
-        dT/dt = alpha * (d2T/dx2 + d2T/dy2 + d2T/dz2)
+    Governing equation:
+        T_t = alpha * (T_xx + T_yy)
 
-    Returns:
-        PDE residual tensor of shape [N, 1].
+    Residual:
+        r = T_t - alpha * (T_xx + T_yy)
     """
-    if points.ndim != 2 or points.shape[1] != 4:
-        raise ValueError("points must have shape [N, 4]: [x, y, z, t].")
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError("points must have shape [N, 3]: [x, y, t].")
 
     if alpha <= 0:
         raise ValueError("Thermal diffusivity alpha must be positive.")
@@ -43,21 +43,17 @@ def heat_equation_residual(model, points, alpha):
 
     dT_dx = first_derivatives[:, 0:1]
     dT_dy = first_derivatives[:, 1:2]
-    dT_dz = first_derivatives[:, 2:3]
-    dT_dt = first_derivatives[:, 3:4]
+    dT_dt = first_derivatives[:, 2:3]
 
     d2T_dx2 = _compute_derivative(dT_dx, points)[:, 0:1]
     d2T_dy2 = _compute_derivative(dT_dy, points)[:, 1:2]
-    d2T_dz2 = _compute_derivative(dT_dz, points)[:, 2:3]
 
-    laplacian = d2T_dx2 + d2T_dy2 + d2T_dz2
+    laplacian = d2T_dx2 + d2T_dy2
 
-    residual = dT_dt - alpha * laplacian
-
-    return residual
+    return dT_dt - alpha * laplacian
 
 
 def heat_equation_loss(model, points, alpha):
-    """Calculate the mean squared 3D heat equation residual."""
+    """Calculate mean squared 2D heat equation residual."""
     residual = heat_equation_residual(model, points, alpha)
     return torch.mean(residual ** 2)

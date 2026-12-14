@@ -3,50 +3,44 @@ import torch
 
 
 def _temperature_output(model, points):
-    """Evaluate the PINN and return one temperature per point."""
+    """Return one predicted temperature per input point."""
     temperature = model(points)
 
-    if temperature.ndim == 2 and temperature.shape[1] == 1:
-        temperature = temperature.squeeze(1)
+    if temperature.shape != (points.shape[0], 1):
+        raise ValueError("Model must return temperature with shape [N, 1].")
 
-    if temperature.ndim != 1 or temperature.shape[0] != points.shape[0]:
-        raise ValueError(
-            "The model must return one temperature per input point."
-        )
-
-    return temperature
+    return temperature.squeeze(1)
 
 
 def dirichlet_boundary_loss(model, boundary_points, target_temperature):
     """
-    Calculate Dirichlet boundary-condition loss.
+    Calculate fixed-temperature boundary loss.
 
-    boundary_points: Tensor of shape [N, 4] containing [x, y, z, t].
-    target_temperature: Prescribed temperature at each boundary point.
+    boundary_points: [N, 3] containing [x, y, t].
+    target_temperature: Prescribed temperature in Kelvin.
     """
-    predicted_temperature = _temperature_output(model, boundary_points)
+    predicted = _temperature_output(model, boundary_points)
 
-    target_temperature = torch.as_tensor(
+    target = torch.as_tensor(
         target_temperature,
-        dtype=predicted_temperature.dtype,
-        device=predicted_temperature.device,
+        dtype=predicted.dtype,
+        device=predicted.device,
     ).reshape(-1)
 
-    if target_temperature.numel() == 1:
-        target_temperature = target_temperature.expand_as(predicted_temperature)
+    if target.numel() == 1:
+        target = target.expand_as(predicted)
 
-    if target_temperature.shape != predicted_temperature.shape:
+    if target.shape != predicted.shape:
         raise ValueError("Target temperature must contain one value per point.")
 
-    return torch.mean((predicted_temperature - target_temperature) ** 2)
+    return torch.mean((predicted - target) ** 2)
 
 
 def initial_condition_loss(model, initial_points, initial_temperature):
     """
-    Calculate initial-condition loss at t = 0.
+    Calculate initial temperature loss at t = 0.
 
-    initial_points: Tensor of shape [N, 4] containing [x, y, z, t].
-    initial_temperature: Prescribed initial temperature.
+    initial_points: [N, 3] containing [x, y, t].
     """
     return dirichlet_boundary_loss(
         model,
@@ -63,21 +57,18 @@ def neumann_boundary_loss(
     thermal_conductivity,
 ):
     """
-    Calculate Neumann boundary-condition loss.
+    Calculate prescribed heat-flux boundary loss.
 
     Uses Fourier's law:
-        q_n = -k * (grad(T) . n)
+        q_n = -k * (grad(T) dot normal)
 
-    boundary_points: Tensor of shape [N, 4] containing [x, y, z, t].
-    normals: Outward unit normals, shape [N, 3].
-    heat_flux: Prescribed outward heat flux.
-    thermal_conductivity: Positive thermal conductivity k.
+    boundary_points: [N, 3] containing [x, y, t].
+    normals: [N, 2] outward normals.
     """
     if thermal_conductivity <= 0:
         raise ValueError("Thermal conductivity must be positive.")
 
     points = boundary_points.detach().clone().requires_grad_(True)
-
     temperature = _temperature_output(model, points)
 
     gradients = torch.autograd.grad(
@@ -86,7 +77,7 @@ def neumann_boundary_loss(
         create_graph=True,
     )[0]
 
-    spatial_gradients = gradients[:, :3]
+    spatial_gradients = gradients[:, :2]
 
     normals = torch.as_tensor(
         normals,
@@ -95,16 +86,14 @@ def neumann_boundary_loss(
     )
 
     if normals.shape != spatial_gradients.shape:
-        raise ValueError("Normals must have shape [N, 3].")
+        raise ValueError("Normals must have shape [N, 2].")
 
-    normal_lengths = torch.linalg.vector_norm(
-        normals, dim=1, keepdim=True
-    )
+    lengths = torch.linalg.vector_norm(normals, dim=1, keepdim=True)
 
-    if torch.any(normal_lengths == 0):
+    if torch.any(lengths == 0):
         raise ValueError("Boundary normals must be non-zero.")
 
-    unit_normals = normals / normal_lengths
+    unit_normals = normals / lengths
 
     predicted_flux = -thermal_conductivity * torch.sum(
         spatial_gradients * unit_normals,
