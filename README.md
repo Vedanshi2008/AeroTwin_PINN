@@ -1,32 +1,26 @@
-## Track 4: Data Visualization (Heatmaps/Plots) & Interactive Streamlit Web App
+## Role: Repository Setup & 3D Turbine Blade Coordinate System
 
 ### Role Overview
-Responsible for developing the data visualization module and interactive Streamlit dashboard for the AeroTwin Physics-Informed Neural Network (PINN) project.
+Clone and inspect the AeroTwin repository, then define and document the physical space-time domain for its 3D turbine blade PINN. Derive numeric bounds and dimensions from the repository's CAD geometry or authoritative dataset; do not assume or fabricate blade dimensions.
 
 ### Key Responsibilities
-- Visualize PINN model predictions using heatmaps.
-- Generate velocity, pressure, and temperature distribution plots.
-- Develop line plots, contour plots, and comparison visualizations.
-- Build an interactive Streamlit web application.
-- Provide interactive controls for model parameters.
-- Display PINN prediction results through an easy-to-understand dashboard.
-- Integrate visualization components with the PINN model outputs.
+- Clone the assigned repository and locate the turbine blade CAD model, mesh, or authoritative geometry data.
+- Establish and record the mapping between the source geometry and the model inputs: `x` chordwise, `y` spanwise, `z` thickness-normal, and `t` time. Document any different source-axis convention and its mapping.
+- Determine the physical bounds `x_min..x_max`, `y_min..y_max`, and `z_min..z_max` from the geometry, and report the corresponding dimensions `Lx = x_max - x_min`, `Ly = y_max - y_min`, and `Lz = z_max - z_min`.
+- Establish the modeled time interval `t_min..t_max` and its units from the simulation or dataset configuration; report its duration `T = t_max - t_min`.
+- State units for every axis and dimension, and document the coordinate origin, axis directions, and any transformations or normalization used by the PINN.
+- If no authoritative geometry or time-domain source is present, identify the missing inputs and leave numeric bounds unresolved rather than substituting example values.
 
 ### Tools and Technologies
-- Python
-- Streamlit
-- NumPy
-- Pandas
-- Matplotlib
-- Plotly
 - Git and GitHub
+- Repository documentation and CAD/mesh inspection tools
+- Python and NumPy for checking geometry bounds and preparing coordinate data
 
 ### Expected Deliverables
-1. Heatmap visualizations.
-2. Line and contour plots.
-3. PINN prediction comparison graphs.
-4. Interactive Streamlit dashboard.
-5. Integration of visualization modules with model outputs.
+1. A cloned, inspected repository with the geometry/data source identified.
+2. A documented `x, y, z, t` convention, including axis meanings, origin, directions, and units.
+3. A coordinate-domain table listing minimum, maximum, and dimension/duration for each axis, backed by the source geometry or configuration.
+4. A clear list of unresolved bounds and the exact geometry or time-domain inputs needed when source data is missing.
 
 ### Project Objective
-To make AeroTwin PINN prediction results easier to understand through interactive visualizations, graphical representations, and a user-friendly Streamlit dashboard.
+To give AeroTwin PINN data and training code a consistent, physically grounded 3D blade space-time domain.
