@@ -8,6 +8,23 @@
 * **Data Ingestion & Meshing (Python & NumPy):** Converts 3D turbine blade CAD geometry into spatial collocation grids.
 * **Digital Twin Dashboard (React & Three.js/Plotly 3D):** Interactive 3D heatmap visualizer with time-series playback and CFD benchmark comparisons.
 
+## Local Python setup (Windows PowerShell)
+
+Create a virtual environment and install the project dependencies:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Verify PyTorch and DeepXDE with the PyTorch backend:
+
+```powershell
+$env:DDE_BACKEND = "pytorch"
+.\.venv\Scripts\python.exe -c "import torch, deepxde; print('PyTorch:', torch.__version__); print('DeepXDE:', deepxde.__version__); print('DeepXDE backend:', deepxde.backend.backend_name)"
+```
+
 ## Project Roadmap (4-Week Plan)
 * **Week 1:** 2D/3D Heat Equation modeling (PyTorch) & React 3D blade mesh setup.
 * **Week 2:** DeepXDE integration, custom autograd physics loss, & collocation point generation.
