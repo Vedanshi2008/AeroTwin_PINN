@@ -1,26 +1,13 @@
-## Role: Repository Setup & 3D Turbine Blade Coordinate System
+AeroTwin: Physics-Informed Neural Networks (PINNs) for Industrial Digital Twins
+AeroTwin is a Scientific Machine Learning (SciML) system designed to predict thermal stress and heat distribution across a 3D aerospace turbine blade. Instead of relying solely on massive datasets or slow Computational Fluid Dynamics (CFD) simulations, AeroTwin embeds Navier-Stokes and thermodynamic Partial Differential Equations (PDEs) directly into the neural network's loss function.
 
-### Role Overview
-Clone and inspect the AeroTwin repository, then define and document the physical space-time domain for its 3D turbine blade PINN. Derive numeric bounds and dimensions from the repository's CAD geometry or authoritative dataset; do not assume or fabricate blade dimensions.
-
-### Key Responsibilities
-- Clone the assigned repository and locate the turbine blade CAD model, mesh, or authoritative geometry data.
-- Establish and record the mapping between the source geometry and the model inputs: `x` chordwise, `y` spanwise, `z` thickness-normal, and `t` time. Document any different source-axis convention and its mapping.
-- Determine the physical bounds `x_min..x_max`, `y_min..y_max`, and `z_min..z_max` from the geometry, and report the corresponding dimensions `Lx = x_max - x_min`, `Ly = y_max - y_min`, and `Lz = z_max - z_min`.
-- Establish the modeled time interval `t_min..t_max` and its units from the simulation or dataset configuration; report its duration `T = t_max - t_min`.
-- State units for every axis and dimension, and document the coordinate origin, axis directions, and any transformations or normalization used by the PINN.
-- If no authoritative geometry or time-domain source is present, identify the missing inputs and leave numeric bounds unresolved rather than substituting example values.
-
-### Tools and Technologies
-- Git and GitHub
-- Repository documentation and CAD/mesh inspection tools
-- Python and NumPy for checking geometry bounds and preparing coordinate data
-
-### Expected Deliverables
-1. A cloned, inspected repository with the geometry/data source identified.
-2. A documented `x, y, z, t` convention, including axis meanings, origin, directions, and units.
-3. A coordinate-domain table listing minimum, maximum, and dimension/duration for each axis, backed by the source geometry or configuration.
-4. A clear list of unresolved bounds and the exact geometry or time-domain inputs needed when source data is missing.
-
-### Project Objective
-To give AeroTwin PINN data and training code a consistent, physically grounded 3D blade space-time domain.
+Key Modules
+SciML Engine (PyTorch & DeepXDE): Solves forward and inverse heat PDEs using automatic differentiation.
+Physics-Based Loss Functions: Penalizes predictions that violate conservation of mass, momentum, and energy.
+Data Ingestion & Meshing (Python & NumPy): Converts 3D turbine blade CAD geometry into spatial collocation grids.
+Digital Twin Dashboard (React & Three.js/Plotly 3D): Interactive 3D heatmap visualizer with time-series playback and CFD benchmark comparisons.
+Project Roadmap (4-Week Plan)
+Week 1: 2D/3D Heat Equation modeling (PyTorch) & React 3D blade mesh setup.
+Week 2: DeepXDE integration, custom autograd physics loss, & collocation point generation.
+Week 3: Inverse problem solving (thermal conductivity discovery) & 10-second time-series UI playback.
+Week 4: GPU acceleration for dense 3D meshes & PINN vs. CFD performance benchmarks.
