@@ -12,7 +12,7 @@ from backend.physics.pde_residual import (
 
 class AnalyticalHeatModel(nn.Module):
     """
-    T(x, y, t) = x² + y² + 4*alpha*t
+    T(x, y, t) = x**2 + y**2 + 4*alpha*t
 
     T_t = 4*alpha
     T_xx = 2
@@ -94,6 +94,74 @@ class TestHeatEquationResidual(unittest.TestCase):
                 model, invalid_points, self.alpha
             )
 
+    def test_zero_diffusivity_is_rejected(self):
+        model = AnalyticalHeatModel(0.0)
+
+        with self.assertRaises(ValueError):
+            heat_equation_residual(
+                model, self.points, alpha=0.0
+            )
+
+    def test_negative_diffusivity_is_rejected(self):
+        model = AnalyticalHeatModel(0.0)
+
+        with self.assertRaises(ValueError):
+            heat_equation_residual(
+                model, self.points, alpha=-5e-6
+            )
+
+    def test_incorrect_model_output_shape(self):
+        class InvalidModel(nn.Module):
+            def forward(self, points):
+                return points[:, 0]
+
+        with self.assertRaises(ValueError):
+            heat_equation_residual(
+                InvalidModel(), self.points, self.alpha
+            )
+
+    def test_residual_is_finite_at_domain_boundaries(self):
+        model = AnalyticalHeatModel(4 * self.alpha)
+
+        boundary_points = torch.tensor(
+            [
+                [0.0, 0.0, 0.0],
+                [0.1, 0.0, 1.0],
+                [0.0, 0.06, 5.0],
+                [0.1, 0.06, 10.0],
+            ],
+            dtype=torch.float32,
+        )
+
+        residual = heat_equation_residual(
+            model, boundary_points, self.alpha
+        )
+
+        self.assertTrue(torch.isfinite(residual).all())
+
+
+    def test_gradient_propagates_to_model_parameters(self):
+        class TrainableHeatModel(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.spatial_scale = nn.Parameter(torch.tensor(1.0))
+                self.time_rate = nn.Parameter(torch.tensor(0.0))
+
+            def forward(self, points):
+                x = points[:, 0:1]
+                y = points[:, 1:2]
+                t = points[:, 2:3]
+                return self.spatial_scale * (x**2 + y**2) + self.time_rate * t
+
+        model = TrainableHeatModel()
+        loss = heat_equation_loss(model, self.points, self.alpha)
+        loss.backward()
+
+        self.assertIsNotNone(model.spatial_scale.grad)
+        self.assertIsNotNone(model.time_rate.grad)
+        self.assertTrue(torch.isfinite(model.spatial_scale.grad))
+        self.assertTrue(torch.isfinite(model.time_rate.grad))
+        self.assertGreater(model.time_rate.grad.abs().item(), 0.0)
 
 if __name__ == "__main__":
     unittest.main()
