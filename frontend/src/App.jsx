@@ -15,7 +15,6 @@ function App() {
       <div className="dashboard-body">
         <aside className="sidebar">
           <h2>Simulation Controls</h2>
-          
           <div className="control-group">
             <label>Time Step (t): {timeStep}s</label>
             <input
