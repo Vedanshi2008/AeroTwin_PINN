@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import TurbineBladeCanvas from './components/TurbineBladeCanvas'
 import './App.css'
 
 function App() {
@@ -45,11 +46,12 @@ function App() {
         </aside>
 
         <main className="canvas-area">
-          <div className="canvas-placeholder">
-            <h2>3D Turbine Blade Viewport</h2>
-            <p>Active Mode: <strong>{meshView}</strong> | Time: <strong>{timeStep}s</strong></p>
-            <p className="subtext">(Three.js 3D WebGL mesh will be mounted here in Day 3)</p>
+          <div style={{ marginBottom: '12px' }}>
+            <p>
+              Active Mode: <strong>{meshView}</strong> | Time: <strong>{timeStep}s</strong>
+            </p>
           </div>
+          <TurbineBladeCanvas meshView={meshView} />
         </main>
       </div>
     </div>
