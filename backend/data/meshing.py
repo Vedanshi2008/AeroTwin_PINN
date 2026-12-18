@@ -1,0 +1,297 @@
+"""Turbine blade geometry loading, meshing, inspection, and export."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import struct
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class Geometry:
+    vertices: np.ndarray
+    faces: np.ndarray
+
+
+def generate_coordinate_grid(
+    x_bounds: Sequence[float] = (0.0, 1.0),
+    y_bounds: Sequence[float] = (0.0, 1.0),
+    z_bounds: Sequence[float] = (0.0, 1.0),
+    points_per_axis: Sequence[int] = (10, 10, 10),
+) -> np.ndarray:
+    """Return points for a rectangular 3D grid, shape ``(N, 3)``."""
+    bounds = (x_bounds, y_bounds, z_bounds)
+    for axis_name, axis_bounds in zip(("x", "y", "z"), bounds):
+        if len(axis_bounds) != 2:
+            raise ValueError(f"{axis_name}_bounds must contain exactly two values")
+        lower, upper = axis_bounds
+        if not np.isfinite(lower) or not np.isfinite(upper):
+            raise ValueError(f"{axis_name}_bounds must contain finite values")
+        if lower > upper:
+            raise ValueError(f"{axis_name}_bounds must be in ascending order")
+
+    if len(points_per_axis) != 3:
+        raise ValueError("points_per_axis must contain exactly three values")
+    if any(
+        not isinstance(count, (int, np.integer)) or count <= 0
+        for count in points_per_axis
+    ):
+        raise ValueError("points_per_axis values must be positive integers")
+
+    axes = [
+        np.linspace(bounds[i][0], bounds[i][1], int(points_per_axis[i]))
+        for i in range(3)
+    ]
+    x_grid, y_grid, z_grid = np.meshgrid(*axes, indexing="ij")
+    return np.column_stack((x_grid.ravel(), y_grid.ravel(), z_grid.ravel()))
+
+
+def _obj_vertex_indices(values: list[str], vertex_count: int) -> list[int]:
+    indices = []
+    for value in values:
+        index = int(value.split("/", 1)[0])
+        if index < 0:
+            index = vertex_count + index
+        else:
+            index -= 1
+        if index < 0 or index >= vertex_count:
+            raise ValueError(f"OBJ face references invalid vertex index {index + 1}")
+        indices.append(index)
+    return indices
+
+
+def load_obj(path: Path) -> Geometry:
+    if not path.is_file():
+        raise FileNotFoundError(f"OBJ file not found: {path}")
+    vertices: list[list[float]] = []
+    faces: list[list[int]] = []
+    for line_number, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if parts[0] == "v" and len(parts) >= 4:
+            try:
+                vertices.append([float(parts[1]), float(parts[2]), float(parts[3])])
+            except ValueError as exc:
+                raise ValueError(f"Invalid OBJ vertex on line {line_number}") from exc
+        elif parts[0] == "f" and len(parts) >= 4:
+            indices = _obj_vertex_indices(parts[1:], len(vertices))
+            for i in range(1, len(indices) - 1):
+                faces.append([indices[0], indices[i], indices[i + 1]])
+
+    if not vertices:
+        raise ValueError(f"No vertices found in OBJ file: {path}")
+    face_array = np.asarray(faces, dtype=np.int64).reshape(-1, 3)
+    return Geometry(
+        vertices=np.asarray(vertices, dtype=np.float64),
+        faces=face_array,
+    )
+
+
+def _load_binary_stl(path: Path) -> Geometry:
+    data = path.read_bytes()
+    if len(data) < 84:
+        raise ValueError(f"Invalid binary STL file: {path}")
+    triangle_count = struct.unpack_from("<I", data, 80)[0]
+    expected_size = 84 + triangle_count * 50
+    if expected_size != len(data):
+        raise ValueError(
+            f"Invalid binary STL size: expected {expected_size} bytes, got {len(data)}"
+        )
+
+    vertices: list[list[float]] = []
+    faces: list[list[int]] = []
+    offset = 84
+    for _ in range(triangle_count):
+        offset += 12
+        indices = []
+        for _ in range(3):
+            vertices.append(list(struct.unpack_from("<fff", data, offset)))
+            indices.append(len(vertices) - 1)
+            offset += 12
+        faces.append(indices)
+        offset += 2
+    return Geometry(np.asarray(vertices, dtype=np.float64), np.asarray(faces, dtype=np.int64))
+
+
+def _load_ascii_stl(path: Path) -> Geometry:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    vertex_pattern = re.compile(
+        r"^\s*vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)", re.MULTILINE | re.IGNORECASE
+    )
+    values = vertex_pattern.findall(text)
+    if not values:
+        raise ValueError(f"No vertices found in STL file: {path}")
+
+    vertices: list[list[float]] = []
+    faces: list[list[int]] = []
+    for i in range(0, len(values), 3):
+        if i + 2 >= len(values):
+            raise ValueError(f"Incomplete triangle in STL file: {path}")
+        indices = []
+        for value in values[i : i + 3]:
+            try:
+                vertex = [float(component) for component in value]
+            except ValueError as exc:
+                raise ValueError(f"Invalid vertex coordinates in STL file: {path}") from exc
+            vertices.append(vertex)
+            indices.append(len(vertices) - 1)
+        faces.append(indices)
+    return Geometry(np.asarray(vertices, dtype=np.float64), np.asarray(faces, dtype=np.int64))
+
+
+def load_stl(path: Path) -> Geometry:
+    if not path.is_file():
+        raise FileNotFoundError(f"STL file not found: {path}")
+    data = path.read_bytes()
+    if len(data) >= 84:
+        triangle_count = struct.unpack_from("<I", data, 80)[0]
+        if 84 + triangle_count * 50 == len(data):
+            return _load_binary_stl(path)
+    return _load_ascii_stl(path)
+
+
+def load_geometry(path: str | Path) -> Geometry:
+    file_path = Path(path)
+    suffix = file_path.suffix.lower()
+    if suffix == ".obj":
+        return load_obj(file_path)
+    if suffix == ".stl":
+        return load_stl(file_path)
+    raise ValueError(f"Unsupported geometry format: {suffix or '(none)'}")
+
+
+def inspect_geometry(geometry: Geometry) -> dict:
+    vertices = np.asarray(geometry.vertices, dtype=np.float64)
+    if vertices.ndim != 2 or vertices.shape[1] != 3:
+        raise ValueError("Geometry vertices must have shape (N, 3)")
+    if not np.isfinite(vertices).all():
+        raise ValueError("Geometry vertices must contain only finite values")
+    faces = np.asarray(geometry.faces)
+    if faces.size == 0:
+        faces = faces.reshape(0, 3)
+    if faces.ndim != 2 or faces.shape[1] != 3:
+        raise ValueError("Geometry faces must have shape (N, 3)")
+    summary = {
+        "vertex_count": int(vertices.shape[0]),
+        "face_count": int(faces.shape[0]),
+        "bounds_min": vertices.min(axis=0).tolist(),
+        "bounds_max": vertices.max(axis=0).tolist(),
+        "centroid": vertices.mean(axis=0).tolist(),
+    }
+    print(
+        f"Vertices: {summary['vertex_count']} | Faces: {summary['face_count']} "
+        f"| Bounds: {summary['bounds_min']} to {summary['bounds_max']}"
+    )
+    print(f"Centroid: {summary['centroid']}")
+    return summary
+
+
+def generate_parametric_turbine_blade(
+    span_segments: int = 40,
+    chord_segments: int = 20,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Generate a simple twisted turbine blade surface and triangle faces."""
+    if span_segments < 2 or chord_segments < 2:
+        raise ValueError("span_segments and chord_segments must be at least 2")
+
+    s = np.linspace(0.0, 1.0, span_segments + 1)
+    u = np.linspace(-1.0, 1.0, chord_segments + 1)
+    chord = 0.55 * (1.0 - 0.45 * s)
+    thickness = 0.10 * (1.0 - 0.65 * s)
+    twist = np.deg2rad(35.0 - 25.0 * s)
+
+    points = []
+    faces = []
+    side_offset = (span_segments + 1) * (chord_segments + 1)
+    for side in (-1.0, 1.0):
+        for i, span in enumerate(s):
+            for j, chord_position in enumerate(u):
+                camber = 0.08 * (1.0 - chord_position * chord_position)
+                radial = chord[i] * chord_position
+                x = radial * np.cos(twist[i]) - camber * np.sin(twist[i])
+                z = radial * np.sin(twist[i]) + camber * np.cos(twist[i])
+                y = span
+                z += side * thickness[i] * (1.0 - chord_position * chord_position)
+                points.append([x, y, z])
+
+    width = chord_segments + 1
+    for side_start in (0, side_offset):
+        for i in range(span_segments):
+            for j in range(chord_segments):
+                a = side_start + i * width + j
+                b = side_start + (i + 1) * width + j
+                c = side_start + (i + 1) * width + j + 1
+                d = side_start + i * width + j + 1
+                faces.extend([[a, b, d], [b, c, d]])
+    points_array = np.asarray(points, dtype=np.float64)
+    return points_array, np.asarray(faces, dtype=np.int64)
+
+
+def export_coordinate_grid(
+    points: np.ndarray,
+    output_dir: str | Path,
+    json_name: str = "coordinate_grid.json",
+    numpy_name: str = "coordinate_grid.npy",
+) -> tuple[Path, Path]:
+    """Export points as NPY and frontend-friendly JSON."""
+    points_array = np.asarray(points, dtype=np.float64)
+    if points_array.ndim != 2 or points_array.shape[1] != 3:
+        raise ValueError("Points must have shape (N, 3)")
+    if not np.isfinite(points_array).all():
+        raise ValueError("Points must contain only finite values")
+
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    json_path = directory / json_name
+    numpy_path = directory / numpy_name
+    np.save(numpy_path, points_array)
+    payload = {
+        "shape": list(points_array.shape),
+        "columns": ["x", "y", "z"],
+        "points": points_array.tolist(),
+    }
+    json_path.write_text(
+        json.dumps(payload, allow_nan=False),
+        encoding="utf-8",
+    )
+    return json_path, numpy_path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--geometry", type=Path, help="Input OBJ or STL file")
+    parser.add_argument("--parametric", action="store_true", help="Generate a parametric blade")
+    parser.add_argument("--output-dir", type=Path, default=Path("backend/data/generated"))
+    parser.add_argument("--points-per-axis", nargs=3, type=int, default=(10, 10, 10))
+    args = parser.parse_args()
+
+    if args.geometry:
+        geometry = load_geometry(args.geometry)
+        inspect_geometry(geometry)
+        minimum = geometry.vertices.min(axis=0)
+        maximum = geometry.vertices.max(axis=0)
+        axis_bounds = [(minimum[i], maximum[i]) for i in range(3)]
+        points = generate_coordinate_grid(
+            *axis_bounds, points_per_axis=args.points_per_axis
+        )
+    else:
+        vertices, faces = generate_parametric_turbine_blade()
+        inspect_geometry(Geometry(vertices, faces))
+        points = vertices
+
+    json_path, numpy_path = export_coordinate_grid(points, args.output_dir)
+    print(f"Exported {points.shape[0]} points:")
+    print(f"  JSON: {json_path}")
+    print(f"  NPY:  {numpy_path}")
+
+
+if __name__ == "__main__":
+    main()
