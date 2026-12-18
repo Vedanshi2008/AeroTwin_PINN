@@ -240,29 +240,46 @@ def export_coordinate_grid(
     output_dir: str | Path,
     json_name: str = "coordinate_grid.json",
     numpy_name: str = "coordinate_grid.npy",
-) -> tuple[Path, Path]:
-    """Export points as NPY and frontend-friendly JSON."""
+    temperature_numpy_name: str = "temperature_grid.npy",
+) -> tuple[Path, Path, Path]:
+    """Export points and dummy temperature scalars as NPY and frontend JSON."""
     points_array = np.asarray(points, dtype=np.float64)
     if points_array.ndim != 2 or points_array.shape[1] != 3:
         raise ValueError("Points must have shape (N, 3)")
     if not np.isfinite(points_array).all():
         raise ValueError("Points must contain only finite values")
 
+    bounds_min = points_array.min(axis=0)
+    bounds_max = points_array.max(axis=0)
+    normalized = np.empty_like(points_array)
+    for axis in range(3):
+        span = bounds_max[axis] - bounds_min[axis]
+        normalized[:, axis] = (
+            0.5
+            if span <= np.finfo(np.float64).eps
+            else (points_array[:, axis] - bounds_min[axis]) / span
+        )
+    temperatures = 300.0 + 50.0 * normalized.mean(axis=1)
+
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     json_path = directory / json_name
     numpy_path = directory / numpy_name
+    temperature_numpy_path = directory / temperature_numpy_name
     np.save(numpy_path, points_array)
+    np.save(temperature_numpy_path, temperatures)
     payload = {
         "shape": list(points_array.shape),
         "columns": ["x", "y", "z"],
         "points": points_array.tolist(),
+        "temperature": temperatures.tolist(),
+        "scalar_columns": ["temperature"],
     }
     json_path.write_text(
         json.dumps(payload, allow_nan=False),
         encoding="utf-8",
     )
-    return json_path, numpy_path
+    return json_path, numpy_path, temperature_numpy_path
 
 
 def main() -> None:
@@ -287,10 +304,13 @@ def main() -> None:
         inspect_geometry(Geometry(vertices, faces))
         points = vertices
 
-    json_path, numpy_path = export_coordinate_grid(points, args.output_dir)
+    json_path, numpy_path, temperature_numpy_path = export_coordinate_grid(
+        points, args.output_dir
+    )
     print(f"Exported {points.shape[0]} points:")
     print(f"  JSON: {json_path}")
     print(f"  NPY:  {numpy_path}")
+    print(f"  Temperature NPY: {temperature_numpy_path}")
 
 
 if __name__ == "__main__":
