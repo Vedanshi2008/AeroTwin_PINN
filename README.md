@@ -8,6 +8,10 @@
 * **Data Ingestion & Meshing (Python & NumPy):** Converts 3D turbine blade CAD geometry into spatial collocation grids.
 * **Digital Twin Dashboard (React & Three.js/Plotly 3D):** Interactive 3D heatmap visualizer with time-series playback and CFD benchmark comparisons.
 
+## Thermal PINN
+
+The `ThermalPINN` maps four coordinates `(x, y, z, t)` to a scalar temperature prediction. Its hidden layers use `tanh` activations for smooth higher-order derivatives, with Xavier-uniform weight initialization and zero-initialized biases.
+
 ## Local Python setup (Windows PowerShell)
 
 Create a virtual environment and install the project dependencies:

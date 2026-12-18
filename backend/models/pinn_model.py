@@ -8,6 +8,9 @@ class ThermalPINN(nn.Module):
         self.linears = nn.ModuleList(
             [nn.Linear(layers[i], layers[i + 1]) for i in range(len(layers) - 1)]
         )
+        for linear in self.linears:
+            nn.init.xavier_uniform_(linear.weight)
+            nn.init.zeros_(linear.bias)
 
     def forward(self, x, y=None, z=None, t=None):
         coordinates = (y, z, t)
