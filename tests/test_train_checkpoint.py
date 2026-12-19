@@ -1,0 +1,63 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import torch
+
+from backend.models.pinn_model import ThermalPINN
+from backend.train import load_checkpoint, save_checkpoint
+
+
+class TrainingCheckpointTests(unittest.TestCase):
+    def test_saves_and_restores_model_optimizer_and_epoch(self):
+        model = ThermalPINN(layers=(3, 8, 1))
+        optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+        inputs = torch.randn(4, 3)
+        model(inputs).square().mean().backward()
+        optimizer.step()
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "nested" / "model_w1.pt"
+            save_checkpoint(
+                path,
+                {
+                    "model_state_dict": model.state_dict(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "epoch": 5,
+                },
+            )
+
+            restored_model = ThermalPINN(layers=(3, 8, 1))
+            restored_optimizer = torch.optim.Adam(
+                restored_model.parameters(),
+                lr=0.001,
+            )
+            checkpoint = load_checkpoint(
+                path,
+                restored_model,
+                restored_optimizer,
+            )
+
+        for expected, actual in zip(model.parameters(), restored_model.parameters()):
+            torch.testing.assert_close(expected, actual)
+        self.assertEqual(checkpoint["epoch"], 5)
+        self.assertTrue(restored_optimizer.state)
+
+    def test_loads_model_only_checkpoint(self):
+        model = ThermalPINN(layers=(3, 8, 1))
+        expected_state = model.state_dict()
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model_w1.pt"
+            torch.save({"model_state_dict": expected_state}, path)
+
+            restored_model = ThermalPINN(layers=(3, 8, 1))
+            checkpoint = load_checkpoint(path, restored_model)
+
+        for expected, actual in zip(model.parameters(), restored_model.parameters()):
+            torch.testing.assert_close(expected, actual)
+        self.assertNotIn("optimizer_state_dict", checkpoint)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -40,6 +40,26 @@ RANDOM_SEED = 42
 # Preserve original checkpoint
 CHECKPOINT_DIR = Path("saved_models")
 CHECKPOINT_PATH = CHECKPOINT_DIR / "thermal_pinn_boundary2.pth"
+MODEL_CHECKPOINT_PATH = CHECKPOINT_DIR / "model_w1.pt"
+
+
+def save_checkpoint(path, checkpoint):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(checkpoint, path)
+
+
+def load_checkpoint(path, model, optimizer=None, device="cpu"):
+    checkpoint = torch.load(
+        path,
+        map_location=device,
+        weights_only=True,
+    )
+    model.load_state_dict(checkpoint["model_state_dict"])
+
+    if optimizer is not None and "optimizer_state_dict" in checkpoint:
+        optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+
+    return checkpoint
 
 
 # ==================================================
@@ -206,6 +226,22 @@ def train():
         lr=LEARNING_RATE,
     )
 
+    start_epoch = 1
+    resume_path = (
+        MODEL_CHECKPOINT_PATH
+        if MODEL_CHECKPOINT_PATH.is_file()
+        else CHECKPOINT_PATH
+    )
+    if resume_path.is_file():
+        checkpoint = load_checkpoint(
+            resume_path,
+            model,
+            optimizer,
+            device,
+        )
+        start_epoch = int(checkpoint.get("epoch", 0)) + 1
+        print(f"Resuming training from {resume_path} at epoch {start_epoch}.")
+
     # --------------------------------------------------
     # Dataset references
     # --------------------------------------------------
@@ -231,7 +267,8 @@ def train():
     # Training loop
     # --------------------------------------------------
 
-    for epoch in range(1, EPOCHS + 1):
+    completed_epoch = start_epoch - 1
+    for epoch in range(start_epoch, EPOCHS + 1):
 
         model.train()
         optimizer.zero_grad()
@@ -328,6 +365,7 @@ def train():
 
         total_loss.backward()
         optimizer.step()
+        completed_epoch = epoch
 
         # ==============================================
         # TRAINING LOGS
@@ -359,6 +397,8 @@ def train():
 
     checkpoint = {
         "model_state_dict": model.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "epoch": completed_epoch,
         "alpha": ALPHA,
         "epochs": EPOCHS,
         "layers": [3, 64, 64, 64, 1],
@@ -371,12 +411,11 @@ def train():
         "lambda_initial": LAMBDA_INITIAL,
     }
 
-    torch.save(
-        checkpoint,
-        CHECKPOINT_PATH,
-    )
+    save_checkpoint(CHECKPOINT_PATH, checkpoint)
+    save_checkpoint(MODEL_CHECKPOINT_PATH, checkpoint)
 
     print("\nExperimental model saved to:", CHECKPOINT_PATH)
+    print("Week 1 model checkpoint saved to:", MODEL_CHECKPOINT_PATH)
 
     # ==================================================
     # 9. REFERENCE TEST EVALUATION
