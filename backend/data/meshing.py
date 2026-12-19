@@ -19,6 +19,50 @@ class Geometry:
     faces: np.ndarray
 
 
+def validate_coordinates(
+    points: np.ndarray,
+    bounds: Sequence[Sequence[float]] | None = None,
+) -> np.ndarray:
+    """Validate coordinate shape, finite values, and optional axis bounds."""
+    points_array = np.asarray(points, dtype=np.float64)
+    if points_array.ndim != 2 or points_array.shape[1] != 3:
+        raise ValueError("Points must have shape (N, 3)")
+    if points_array.shape[0] == 0:
+        raise ValueError("Points must contain at least one coordinate")
+    if np.isnan(points_array).any():
+        raise ValueError("Points must not contain NaN values")
+    if not np.isfinite(points_array).all():
+        raise ValueError("Points must contain only finite values")
+
+    minimum = points_array.min(axis=0)
+    maximum = points_array.max(axis=0)
+    if np.any(minimum > maximum):
+        raise ValueError("Coordinate minimum bounds cannot exceed maximum bounds")
+
+    if bounds is not None:
+        if len(bounds) != 3:
+            raise ValueError("bounds must contain exactly three axis bounds")
+        for axis, (axis_name, axis_bounds) in enumerate(
+            zip(("x", "y", "z"), bounds)
+        ):
+            if len(axis_bounds) != 2:
+                raise ValueError(f"{axis_name}_bounds must contain exactly two values")
+            lower, upper = axis_bounds
+            if not np.isfinite(lower) or not np.isfinite(upper):
+                raise ValueError(f"{axis_name}_bounds must contain finite values")
+            if lower > upper:
+                raise ValueError(f"{axis_name}_bounds must be in ascending order")
+
+            scale = max(1.0, abs(lower), abs(upper))
+            tolerance = 16.0 * np.finfo(np.float64).eps * scale
+            if minimum[axis] < lower - tolerance or maximum[axis] > upper + tolerance:
+                raise ValueError(
+                    f"{axis_name} coordinates {minimum[axis]:.17g} to "
+                    f"{maximum[axis]:.17g} exceed bounds [{lower:.17g}, {upper:.17g}]"
+                )
+    return points_array
+
+
 def generate_coordinate_grid(
     x_bounds: Sequence[float] = (0.0, 1.0),
     y_bounds: Sequence[float] = (0.0, 1.0),
@@ -49,7 +93,8 @@ def generate_coordinate_grid(
         for i in range(3)
     ]
     x_grid, y_grid, z_grid = np.meshgrid(*axes, indexing="ij")
-    return np.column_stack((x_grid.ravel(), y_grid.ravel(), z_grid.ravel()))
+    points = np.column_stack((x_grid.ravel(), y_grid.ravel(), z_grid.ravel()))
+    return validate_coordinates(points, bounds)
 
 
 def _obj_vertex_indices(values: list[str], vertex_count: int) -> list[int]:
@@ -243,11 +288,7 @@ def export_coordinate_grid(
     temperature_numpy_name: str = "temperature_grid.npy",
 ) -> tuple[Path, Path, Path]:
     """Export points and dummy temperature scalars as NPY and frontend JSON."""
-    points_array = np.asarray(points, dtype=np.float64)
-    if points_array.ndim != 2 or points_array.shape[1] != 3:
-        raise ValueError("Points must have shape (N, 3)")
-    if not np.isfinite(points_array).all():
-        raise ValueError("Points must contain only finite values")
+    points_array = validate_coordinates(points)
 
     bounds_min = points_array.min(axis=0)
     bounds_max = points_array.max(axis=0)
@@ -303,6 +344,17 @@ def main() -> None:
         vertices, faces = generate_parametric_turbine_blade()
         inspect_geometry(Geometry(vertices, faces))
         points = vertices
+
+    expected_bounds = None
+    if args.geometry:
+        minimum = geometry.vertices.min(axis=0)
+        maximum = geometry.vertices.max(axis=0)
+        expected_bounds = [(minimum[i], maximum[i]) for i in range(3)]
+    else:
+        minimum = points.min(axis=0)
+        maximum = points.max(axis=0)
+        expected_bounds = [(minimum[i], maximum[i]) for i in range(3)]
+    validate_coordinates(points, expected_bounds)
 
     json_path, numpy_path, temperature_numpy_path = export_coordinate_grid(
         points, args.output_dir
