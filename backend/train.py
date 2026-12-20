@@ -243,7 +243,7 @@ def train():
     # Load dataset
     # --------------------------------------------------
 
-    data = load_dataset(device=device)
+    data = load_dataset(device=str(device))
 
     print("Dataset loaded successfully.")
 
