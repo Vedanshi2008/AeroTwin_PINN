@@ -1,6 +1,7 @@
 ﻿
 import torch
 from pathlib import Path
+from typing import overload
 
 from backend.models.pinn_model import ThermalPINN
 from backend.data.dataset_loader import load_dataset
@@ -48,7 +49,7 @@ def save_checkpoint(path, checkpoint):
     torch.save(checkpoint, path)
 
 
-def load_checkpoint(path, model, optimizer=None, device="cpu"):
+def load_checkpoint(path, model, optimizer=None, device: str | torch.device = "cpu"):
     checkpoint = torch.load(
         path,
         map_location=device,
@@ -66,11 +67,42 @@ def load_checkpoint(path, model, optimizer=None, device="cpu"):
 # 3. MINI-BATCH SAMPLING
 # ==================================================
 
+@overload
 def sample_batch(
-    points,
-    temperatures=None,
-    weights=None,
-    batch_size=BATCH_SIZE,
+    points: torch.Tensor,
+    temperatures: None = None,
+    weights: None = None,
+    batch_size: int = BATCH_SIZE,
+) -> torch.Tensor: ...
+
+
+@overload
+def sample_batch(
+    points: torch.Tensor,
+    temperatures: torch.Tensor,
+    weights: None = None,
+    batch_size: int = BATCH_SIZE,
+) -> tuple[torch.Tensor, torch.Tensor]: ...
+
+
+@overload
+def sample_batch(
+    points: torch.Tensor,
+    temperatures: torch.Tensor,
+    weights: torch.Tensor,
+    batch_size: int = BATCH_SIZE,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]: ...
+
+
+def sample_batch(
+    points: torch.Tensor,
+    temperatures: torch.Tensor | None = None,
+    weights: torch.Tensor | None = None,
+    batch_size: int = BATCH_SIZE,
+) -> (
+    torch.Tensor
+    | tuple[torch.Tensor, torch.Tensor]
+    | tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 ):
     count = min(batch_size, points.shape[0])
 

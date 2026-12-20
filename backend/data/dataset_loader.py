@@ -39,7 +39,7 @@ def _to_tensor(rows, columns, device):
     )
 
 
-def load_dataset(zip_path=None, device="cpu"):
+def load_dataset(zip_path=None, device: str | torch.device = "cpu"):
     """
     Load the AeroTwin synthetic 2D transient heat dataset.
 
