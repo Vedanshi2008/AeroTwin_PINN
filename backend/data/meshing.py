@@ -323,6 +323,115 @@ def export_coordinate_grid(
     return json_path, numpy_path, temperature_numpy_path
 
 
+def verify_coordinate_grid_files(
+    output_dir: str | Path,
+    json_name: str = "coordinate_grid.json",
+    numpy_name: str = "coordinate_grid.npy",
+    temperature_numpy_name: str = "temperature_grid.npy",
+) -> dict:
+    """Load and verify generated coordinate and temperature grid artifacts."""
+    directory = Path(output_dir)
+    json_path = directory / json_name
+    numpy_path = directory / numpy_name
+    temperature_numpy_path = directory / temperature_numpy_name
+
+    for path in (json_path, numpy_path, temperature_numpy_path):
+        if not path.is_file():
+            raise FileNotFoundError(f"Grid file not found: {path}")
+
+    def reject_non_finite_json(value: str) -> None:
+        raise ValueError(f"coordinate_grid JSON contains non-finite value {value}")
+
+    try:
+        payload = json.loads(
+            json_path.read_text(encoding="utf-8"),
+            parse_constant=reject_non_finite_json,
+        )
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise ValueError(f"Invalid coordinate_grid JSON: {json_path}") from exc
+
+    if not isinstance(payload, dict):
+        raise ValueError(f"coordinate_grid JSON must contain an object: {json_path}")
+
+    def contains_boolean(value: object) -> bool:
+        if isinstance(value, bool):
+            return True
+        if isinstance(value, list):
+            return any(contains_boolean(item) for item in value)
+        return False
+
+    if contains_boolean(payload.get("points")) or contains_boolean(
+        payload.get("temperature")
+    ):
+        raise ValueError(
+            "coordinate_grid JSON points and temperatures must be numeric arrays"
+        )
+
+    try:
+        json_points = np.asarray(payload["points"], dtype=np.float64)
+        json_temperatures = np.asarray(payload["temperature"], dtype=np.float64)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            "coordinate_grid JSON must contain numeric 'points' and 'temperature' arrays"
+        ) from exc
+
+    if json_points.ndim != 2 or json_points.shape[1] != 3:
+        raise ValueError("coordinate_grid JSON points must have shape (N, 3)")
+    if json_points.shape[0] == 0:
+        raise ValueError("coordinate_grid JSON points must not be empty")
+    if json_temperatures.ndim != 1 or json_temperatures.shape[0] != json_points.shape[0]:
+        raise ValueError("coordinate_grid JSON temperatures must have shape (N,)")
+    if payload.get("shape") != list(json_points.shape):
+        raise ValueError("coordinate_grid JSON shape does not match its points")
+    if not np.isfinite(json_points).all():
+        raise ValueError("coordinate_grid JSON points must contain only finite values")
+    if not np.isfinite(json_temperatures).all():
+        raise ValueError("coordinate_grid JSON temperatures must contain only finite values")
+
+    try:
+        raw_numpy_points = np.load(numpy_path, allow_pickle=False)
+        raw_numpy_temperatures = np.load(temperature_numpy_path, allow_pickle=False)
+        if not isinstance(raw_numpy_points, np.ndarray) or raw_numpy_points.dtype.kind not in "iuf":
+            raise ValueError("coordinate_grid.npy must contain a numeric array")
+        if (
+            not isinstance(raw_numpy_temperatures, np.ndarray)
+            or raw_numpy_temperatures.dtype.kind not in "iuf"
+        ):
+            raise ValueError("temperature_grid.npy must contain a numeric array")
+        numpy_points = np.asarray(raw_numpy_points, dtype=np.float64)
+        numpy_temperatures = np.asarray(raw_numpy_temperatures, dtype=np.float64)
+    except (OSError, AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("Unable to load generated coordinate grid NPY files") from exc
+
+    if numpy_points.ndim != 2 or numpy_points.shape[1] != 3:
+        raise ValueError("coordinate_grid.npy must have shape (N, 3)")
+    if numpy_points.shape[0] == 0:
+        raise ValueError("coordinate_grid.npy must not be empty")
+    if numpy_temperatures.ndim != 1 or numpy_temperatures.shape[0] != numpy_points.shape[0]:
+        raise ValueError("temperature_grid.npy must have shape (N,)")
+    if not np.isfinite(numpy_points).all():
+        raise ValueError("coordinate_grid.npy must contain only finite values")
+    if not np.isfinite(numpy_temperatures).all():
+        raise ValueError("temperature_grid.npy must contain only finite values")
+
+    if numpy_points.shape != json_points.shape:
+        raise ValueError("coordinate_grid.npy shape differs from coordinate_grid JSON")
+    if numpy_temperatures.shape != json_temperatures.shape:
+        raise ValueError(
+            "temperature_grid.npy shape differs from coordinate_grid JSON"
+        )
+    if not np.array_equal(numpy_points, json_points):
+        raise ValueError("coordinate_grid.npy differs from coordinate_grid JSON")
+    if not np.array_equal(numpy_temperatures, json_temperatures):
+        raise ValueError("temperature_grid.npy differs from coordinate_grid JSON")
+
+    return {
+        "point_count": int(numpy_points.shape[0]),
+        "coordinate_shape": list(numpy_points.shape),
+        "temperature_shape": list(numpy_temperatures.shape),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geometry", type=Path, help="Input OBJ or STL file")
@@ -358,6 +467,11 @@ def main() -> None:
 
     json_path, numpy_path, temperature_numpy_path = export_coordinate_grid(
         points, args.output_dir
+    )
+    verified = verify_coordinate_grid_files(args.output_dir)
+    print(
+        "Verified finite grid files "
+        f"({verified['point_count']} points)"
     )
     print(f"Exported {points.shape[0]} points:")
     print(f"  JSON: {json_path}")
