@@ -3,7 +3,16 @@ import { Canvas } from '@react-three/fiber'
 import { OrbitControls, Grid } from '@react-three/drei'
 import * as THREE from 'three'
 
-function TurbineBladeMesh({ meshView }) {
+function getHeatColor(t) {
+  // t is normalized between 0 (cool/min) and 1 (hot/max)
+  const clamped = Math.max(0, Math.min(1, t))
+  const color = new THREE.Color()
+  // Blue (hue ~0.66) -> Green -> Yellow -> Red (hue 0)
+  color.setHSL((1 - clamped) * 0.66, 1.0, 0.5)
+  return color
+}
+
+function TurbineBladeMesh({ meshView, gridData }) {
   const geometry = useMemo(() => {
     const shape = new THREE.Shape()
     shape.moveTo(0, 0)
@@ -21,37 +30,75 @@ function TurbineBladeMesh({ meshView }) {
 
     const geo = new THREE.ExtrudeGeometry(shape, extrudeSettings)
     geo.center()
+
+    // Compute vertex colors from gridData temperatures if available
+    const pos = geo.attributes.position
+    const count = pos.count
+    const colors = new Float32Array(count * 3)
+
+    const temps = Array.isArray(gridData?.temperature) ? gridData.temperature : []
+    const hasTemps = temps.length > 0
+    const minT = hasTemps ? Math.min(...temps) : 300
+    const maxT = hasTemps ? Math.max(...temps) : 340
+    const range = maxT - minT || 1
+
+    // Map temperature along the blade's z-axis (height after rotation)
+    geo.computeBoundingBox()
+    const minZ = geo.boundingBox.min.z
+    const maxZ = geo.boundingBox.max.z
+    const zRange = maxZ - minZ || 1
+
+    for (let i = 0; i < count; i++) {
+      const z = pos.getZ(i)
+      const normPos = (z - minZ) / zRange
+      let tNorm = normPos
+
+      if (hasTemps) {
+        const idx = Math.min(temps.length - 1, Math.floor(normPos * (temps.length - 1)))
+        tNorm = (temps[idx] - minT) / range
+      }
+
+      const c = getHeatColor(tNorm)
+      colors[i * 3] = c.r
+      colors[i * 3 + 1] = c.g
+      colors[i * 3 + 2] = c.b
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     return geo
-  }, [])
+  }, [gridData])
+
+  const useVertexColors = meshView === 'heatmap'
 
   const meshColor =
     meshView === 'stress'
       ? '#f97316'
       : meshView === 'wireframe'
       ? '#22d3ee'
-      : '#38bdf8'
+      : '#ffffff'
 
   return (
     <mesh geometry={geometry} rotation={[Math.PI / 2, 0, 0.2]}>
       <meshStandardMaterial
         color={meshColor}
-        metalness={0.6}
-        roughness={0.3}
+        vertexColors={useVertexColors}
+        metalness={useVertexColors ? 0.2 : 0.6}
+        roughness={useVertexColors ? 0.4 : 0.3}
         wireframe={meshView === 'wireframe'}
       />
     </mesh>
   )
 }
 
-export default function TurbineBladeCanvas({ meshView = 'heatmap' }) {
+export default function TurbineBladeCanvas({ meshView = 'heatmap', gridData = null }) {
   return (
     <div style={{ width: '100%', height: '500px', borderRadius: '12px', overflow: 'hidden', background: '#0f172a' }}>
       <Canvas camera={{ position: [4, 3, 4], fov: 50 }}>
-        <ambientLight intensity={0.6} />
+        <ambientLight intensity={0.7} />
         <directionalLight position={[5, 8, 5]} intensity={1.2} />
-        <directionalLight position={[-5, -3, -5]} intensity={0.4} />
+        <directionalLight position={[-5, -3, -5]} intensity={0.5} />
 
-        <TurbineBladeMesh meshView={meshView} />
+        <TurbineBladeMesh meshView={meshView} gridData={gridData} />
 
         <Grid infiniteGrid fadeDistance={20} sectionColor="#334155" cellColor="#1e293b" />
         <OrbitControls enableZoom={true} enableRotate={true} enablePan={true} />
