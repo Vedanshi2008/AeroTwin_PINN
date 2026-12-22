@@ -242,6 +242,7 @@ def inspect_geometry(geometry: Geometry) -> dict:
 def generate_parametric_turbine_blade(
     span_segments: int = 40,
     chord_segments: int = 20,
+    blade_dimensions: Sequence[float] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Generate a simple twisted turbine blade surface and triangle faces."""
     if span_segments < 2 or chord_segments < 2:
@@ -277,7 +278,63 @@ def generate_parametric_turbine_blade(
                 d = side_start + i * width + j + 1
                 faces.extend([[a, b, d], [b, c, d]])
     points_array = np.asarray(points, dtype=np.float64)
+    if blade_dimensions is not None:
+        if len(blade_dimensions) != 3:
+            raise ValueError("blade_dimensions must contain exactly three values")
+        dimensions = np.asarray(blade_dimensions, dtype=np.float64)
+        if not np.isfinite(dimensions).all():
+            raise ValueError("blade_dimensions must contain finite values")
+        if np.any(dimensions <= 0):
+            raise ValueError("blade_dimensions values must be positive")
+
+        # Scale each coordinate axis independently so the generated blade has
+        # the requested chord, span, and thickness dimensions from (0, 0, 0).
+        minimum = points_array.min(axis=0)
+        maximum = points_array.max(axis=0)
+        spans = maximum - minimum
+        if np.any(spans <= np.finfo(np.float64).eps):
+            raise ValueError("Generated blade must have a non-zero extent on each axis")
+        points_array = (points_array - minimum) / spans * dimensions
+
     return points_array, np.asarray(faces, dtype=np.int64)
+
+
+def verify_blade_boundaries(
+    points: np.ndarray,
+    blade_dimensions: Sequence[float],
+    tolerance: float = 1e-12,
+) -> dict:
+    """Verify that a 3D blade mesh aligns with dimensions measured from zero."""
+    points_array = validate_coordinates(points)
+    if len(blade_dimensions) != 3:
+        raise ValueError("blade_dimensions must contain exactly three values")
+    dimensions = np.asarray(blade_dimensions, dtype=np.float64)
+    if not np.isfinite(dimensions).all():
+        raise ValueError("blade_dimensions must contain finite values")
+    if np.any(dimensions <= 0):
+        raise ValueError("blade_dimensions values must be positive")
+    if not np.isfinite(tolerance) or tolerance < 0:
+        raise ValueError("tolerance must be a finite non-negative value")
+
+    minimum = points_array.min(axis=0)
+    maximum = points_array.max(axis=0)
+    expected_minimum = np.zeros(3)
+    expected_maximum = dimensions
+    if (
+        not np.allclose(minimum, expected_minimum, atol=tolerance, rtol=0)
+        or not np.allclose(maximum, expected_maximum, atol=tolerance, rtol=0)
+    ):
+        raise ValueError(
+            "Blade mesh bounds "
+            f"{minimum.tolist()} to {maximum.tolist()} do not align with "
+            f"[0, 0, 0] to {dimensions.tolist()} within tolerance {tolerance}"
+        )
+
+    return {
+        "bounds_min": minimum.tolist(),
+        "bounds_max": maximum.tolist(),
+        "dimensions": (maximum - minimum).tolist(),
+    }
 
 
 def export_coordinate_grid(
@@ -438,6 +495,13 @@ def main() -> None:
     parser.add_argument("--parametric", action="store_true", help="Generate a parametric blade")
     parser.add_argument("--output-dir", type=Path, default=Path("backend/data/generated"))
     parser.add_argument("--points-per-axis", nargs=3, type=int, default=(10, 10, 10))
+    parser.add_argument(
+        "--blade-dimensions",
+        nargs=3,
+        type=float,
+        metavar=("CHORD", "SPAN", "THICKNESS"),
+        help="Scale the parametric blade to x/y/z dimensions",
+    )
     args = parser.parse_args()
 
     if args.geometry:
@@ -450,9 +514,15 @@ def main() -> None:
             *axis_bounds, points_per_axis=args.points_per_axis
         )
     else:
-        vertices, faces = generate_parametric_turbine_blade()
+        vertices, faces = generate_parametric_turbine_blade(
+            blade_dimensions=args.blade_dimensions
+        )
         inspect_geometry(Geometry(vertices, faces))
         points = vertices
+
+    if args.blade_dimensions:
+        verify_blade_boundaries(points, args.blade_dimensions)
+        print(f"Verified blade boundaries for dimensions {args.blade_dimensions}")
 
     expected_bounds = None
     if args.geometry:
