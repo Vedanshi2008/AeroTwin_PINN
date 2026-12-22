@@ -1,14 +1,5 @@
-
 import torch
-
-
-def _compute_derivative(output, inputs):
-    """Compute derivatives using PyTorch autograd."""
-    return torch.autograd.grad(
-        outputs=output.sum(),
-        inputs=inputs,
-        create_graph=True,
-    )[0]
+from backend.models.derivatives import _compute_derivative
 
 
 def heat_equation_residual(model, points, alpha):
