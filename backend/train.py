@@ -1,5 +1,7 @@
 ﻿
+import csv
 import torch
+import matplotlib.pyplot as plt
 from pathlib import Path
 
 from backend.models.pinn_model import ThermalPINN
@@ -32,18 +34,26 @@ TIME_SCALE = 10.0
 # Loss weights
 LAMBDA_SENSOR = 1.0
 LAMBDA_PDE = 1.0
-LAMBDA_BOUNDARY = 2.0  # Increased for boundary experiment
+LAMBDA_BOUNDARY = 2.0
 LAMBDA_INITIAL = 1.0
 
 RANDOM_SEED = 42
 
-# Preserve original checkpoint
+
+# ==================================================
+# 3. DAY 2 OUTPUT PATHS
+# ==================================================
+
 CHECKPOINT_DIR = Path("saved_models")
-CHECKPOINT_PATH = CHECKPOINT_DIR / "thermal_pinn_boundary2.pth"
+CHECKPOINT_PATH = CHECKPOINT_DIR / "thermal_pinn_day2.pth"
+
+RESULTS_DIR = Path("results")
+HISTORY_PATH = RESULTS_DIR / "day2_training_history.csv"
+LOSS_PLOT_PATH = RESULTS_DIR / "day2_loss_convergence.png"
 
 
 # ==================================================
-# 3. MINI-BATCH SAMPLING
+# 4. MINI-BATCH SAMPLING
 # ==================================================
 
 def sample_batch(
@@ -79,7 +89,7 @@ def sample_batch(
 
 
 # ==================================================
-# 4. SENSOR UNCERTAINTY WEIGHTS
+# 5. SENSOR UNCERTAINTY WEIGHTS
 # ==================================================
 
 def calculate_sensor_weights(sensor_std):
@@ -92,7 +102,7 @@ def calculate_sensor_weights(sensor_std):
 
 
 # ==================================================
-# 5. MODEL EVALUATION
+# 6. MODEL EVALUATION
 # ==================================================
 
 def evaluate_model(model, points, actual_temperature):
@@ -116,7 +126,7 @@ def evaluate_model(model, points, actual_temperature):
 
 
 # ==================================================
-# 6. BOUNDARY-WISE EVALUATION
+# 7. BOUNDARY-WISE EVALUATION
 # ==================================================
 
 def evaluate_boundaries(model, boundary_points, boundary_target):
@@ -132,10 +142,18 @@ def evaluate_boundaries(model, boundary_points, boundary_target):
         y = boundary_points[:, 1]
 
         edges = {
-            "Left": torch.isclose(x, torch.tensor(0.0, device=x.device)),
-            "Right": torch.isclose(x, torch.tensor(0.1, device=x.device)),
-            "Bottom": torch.isclose(y, torch.tensor(0.0, device=y.device)),
-            "Top": torch.isclose(y, torch.tensor(0.06, device=y.device)),
+            "Left": torch.isclose(
+                x, torch.tensor(0.0, device=x.device)
+            ),
+            "Right": torch.isclose(
+                x, torch.tensor(0.1, device=x.device)
+            ),
+            "Bottom": torch.isclose(
+                y, torch.tensor(0.0, device=y.device)
+            ),
+            "Top": torch.isclose(
+                y, torch.tensor(0.06, device=y.device)
+            ),
         }
 
         print("\nBoundary-wise Evaluation")
@@ -169,7 +187,84 @@ def evaluate_boundaries(model, boundary_points, boundary_target):
 
 
 # ==================================================
-# 7. TRAINING FUNCTION
+# 8. SAVE TRAINING HISTORY
+# ==================================================
+
+def save_training_history(history):
+
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    with open(HISTORY_PATH, "w", newline="") as file:
+
+        writer = csv.writer(file)
+
+        writer.writerow([
+            "epoch",
+            "total_loss",
+            "sensor_loss",
+            "pde_loss",
+            "boundary_loss",
+            "initial_loss",
+        ])
+
+        for row in history:
+            writer.writerow(row)
+
+    print("\nTraining history saved to:", HISTORY_PATH)
+
+
+# ==================================================
+# 9. GENERATE LOSS CONVERGENCE GRAPH
+# ==================================================
+
+def plot_loss_convergence(history):
+
+    epochs = [row[0] for row in history]
+
+    total_losses = [row[1] for row in history]
+    sensor_losses = [row[2] for row in history]
+    pde_losses = [row[3] for row in history]
+    boundary_losses = [row[4] for row in history]
+    initial_losses = [row[5] for row in history]
+
+    plt.figure(figsize=(12, 7))
+
+    plt.plot(
+        epochs,
+        total_losses,
+        label="Total Loss",
+        linewidth=2,
+    )
+
+    plt.plot(epochs, sensor_losses, label="Sensor Loss")
+    plt.plot(epochs, pde_losses, label="PDE Loss")
+    plt.plot(epochs, boundary_losses, label="Boundary Loss")
+    plt.plot(epochs, initial_losses, label="Initial Loss")
+
+    plt.xlabel("Epoch")
+    plt.ylabel("Loss")
+    plt.title("Day 2 PINN Training Loss Convergence")
+
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+
+    plt.tight_layout()
+
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    plt.savefig(
+        LOSS_PLOT_PATH,
+        dpi=300,
+        bbox_inches="tight",
+    )
+
+    plt.close()
+
+    print("Loss convergence graph saved to:", LOSS_PLOT_PATH)
+
+
+# ==================================================
+# 10. TRAINING FUNCTION
 # ==================================================
 
 def train():
@@ -224,8 +319,11 @@ def train():
 
     sensor_weights = calculate_sensor_weights(sensor_std)
 
+    # Store all epoch losses
+    history = []
+
     print("Sensor weights calculated.")
-    print("Starting boundary-focused PINN training...\n")
+    print("Starting Day 2 PINN training...\n")
 
     # --------------------------------------------------
     # Training loop
@@ -330,6 +428,19 @@ def train():
         optimizer.step()
 
         # ==============================================
+        # RECORD TRAINING HISTORY
+        # ==============================================
+
+        history.append([
+            epoch,
+            total_loss.item(),
+            sensor_loss.item(),
+            pde_loss.item(),
+            boundary_loss.item(),
+            initial_loss.item(),
+        ])
+
+        # ==============================================
         # TRAINING LOGS
         # ==============================================
 
@@ -349,7 +460,7 @@ def train():
             )
 
     # ==================================================
-    # 8. SAVE EXPERIMENTAL MODEL
+    # 11. SAVE DAY 2 MODEL CHECKPOINT
     # ==================================================
 
     CHECKPOINT_DIR.mkdir(
@@ -376,10 +487,17 @@ def train():
         CHECKPOINT_PATH,
     )
 
-    print("\nExperimental model saved to:", CHECKPOINT_PATH)
+    print("\nDay 2 model saved to:", CHECKPOINT_PATH)
 
     # ==================================================
-    # 9. REFERENCE TEST EVALUATION
+    # 12. SAVE CSV AND LOSS GRAPH
+    # ==================================================
+
+    save_training_history(history)
+    plot_loss_convergence(history)
+
+    # ==================================================
+    # 13. REFERENCE TEST EVALUATION
     # ==================================================
 
     print("\nEvaluating held-out reference test data...")
@@ -397,7 +515,7 @@ def train():
     print(f"RMSE: {test_metrics['rmse']:.6f} K")
 
     # ==================================================
-    # 10. BOUNDARY EVALUATION
+    # 14. BOUNDARY EVALUATION
     # ==================================================
 
     evaluate_boundaries(
@@ -406,11 +524,11 @@ def train():
         boundary_temperature,
     )
 
-    print("\nBoundary-focused PINN experiment completed.")
+    print("\nDay 2 PINN training completed.")
 
 
 # ==================================================
-# 11. PROGRAM ENTRY POINT
+# 15. PROGRAM ENTRY POINT
 # ==================================================
 
 if __name__ == "__main__":
