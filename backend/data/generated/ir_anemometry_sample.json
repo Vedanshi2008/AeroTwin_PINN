@@ -1,0 +1,17 @@
+{
+  "source": "AeroTwin experimental archives",
+  "temperature_unit": "K",
+  "rows": 5,
+  "IR": [
+    {"T_IR": 345.15, "eta_IR": 0.0557, "x_over_D": 1.763, "y_over_D": -4.486},
+    {"T_IR": 345.05, "eta_IR": 0.0614, "x_over_D": 1.763, "y_over_D": -4.472},
+    {"T_IR": 344.95, "eta_IR": 0.0671, "x_over_D": 1.763, "y_over_D": -4.458},
+    {"T_IR": 344.75, "eta_IR": 0.0784, "x_over_D": 1.763, "y_over_D": -4.444},
+    {"T_IR": 345.25, "eta_IR": 0.0501, "x_over_D": 1.763, "y_over_D": -4.430}
+  ],
+  "anemometry": [
+    {"Tu_2wire": 8.802, "x_over_D": -0.2667, "y_over_D": 0.0, "u_over_Uinf": 0.6883, "T_fluctuation": 0.002586},
+    {"Tu_2wire": 7.0, "x_over_D": -0.2667, "y_over_D": 0.0, "u_over_Uinf": 0.7822, "T_fluctuation": 0.001569},
+    {"Tu_2wire": 6.023, "x_over_D": -0.2667, "y_over_D": 0.0, "u_over_Uinf": 0.8344, "T_fluctuation": 0.001569}
+  ]
+}

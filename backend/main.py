@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import numpy as np
+import json
+from pathlib import Path
 
 app = FastAPI(title="AeroTwin PINN API", version="1.0.0")
 
@@ -38,3 +40,15 @@ def get_sample_mesh(grid_size: int = 10):
         "total_points": len(points),
         "points": points[:100],  # Preview subset of 3D coordinates
     }
+
+
+@app.get("/experimental-preview")
+def get_experimental_preview():
+    preview_path = (
+        Path(__file__).resolve().parent
+        / "data"
+        / "generated"
+        / "ir_anemometry_sample.json"
+    )
+    with preview_path.open("r", encoding="utf-8") as preview_file:
+        return json.load(preview_file)
