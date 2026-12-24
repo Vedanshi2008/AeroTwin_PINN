@@ -5,10 +5,22 @@ from pathlib import Path
 import torch
 
 from backend.models.pinn_model import ThermalPINN
-from backend.train import load_checkpoint, save_checkpoint
+from backend.train import load_checkpoint, save_checkpoint, validate_training_shapes
+from backend.data.dataset_loader import load_dataset
 
 
 class TrainingCheckpointTests(unittest.TestCase):
+    def test_validates_end_to_end_dataset_shapes(self):
+        data = load_dataset()
+        validate_training_shapes(data)
+
+        mismatched = dict(data)
+        mismatched["boundary_temperature"] = mismatched[
+            "boundary_temperature"
+        ][:-1]
+        with self.assertRaisesRegex(ValueError, "same row count"):
+            validate_training_shapes(mismatched)
+
     def test_saves_and_restores_model_optimizer_and_epoch(self):
         model = ThermalPINN(layers=(3, 8, 1))
         optimizer = torch.optim.Adam(model.parameters(), lr=0.001)

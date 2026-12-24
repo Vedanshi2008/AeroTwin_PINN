@@ -1,4 +1,5 @@
-﻿
+﻿from __future__ import annotations
+
 import torch
 from pathlib import Path
 from typing import overload
@@ -144,6 +145,85 @@ def calculate_sensor_weights(sensor_std):
 
 
 # ==================================================
+# DATASET SHAPE VALIDATION
+# ==================================================
+
+def validate_training_shapes(data):
+    """Verify that loaded tensors match the trainer's [N, C] contracts."""
+
+    point_shapes = {
+        "sensor_points": (3,),
+        "boundary_points": (3,),
+        "collocation_points": (3,),
+        "initial_points": (3,),
+        "reference_train_points": (3,),
+        "reference_test_points": (3,),
+    }
+    temperature_shapes = {
+        "sensor_temperature": (1,),
+        "sensor_std": (1,),
+        "boundary_temperature": (1,),
+        "initial_temperature": (1,),
+        "reference_train_temperature": (1,),
+        "reference_test_temperature": (1,),
+    }
+
+    for key, (columns,) in point_shapes.items():
+        tensor = data.get(key)
+        if not isinstance(tensor, torch.Tensor):
+            raise ValueError(f"Dataset entry '{key}' must be a torch.Tensor.")
+        if tensor.ndim != 2 or tensor.shape[1] != columns:
+            raise ValueError(
+                f"Dataset entry '{key}' must have shape [N, {columns}], "
+                f"got {tuple(tensor.shape)}."
+            )
+        if tensor.shape[0] == 0:
+            raise ValueError(f"Dataset entry '{key}' must contain at least one row.")
+
+    for key, (columns,) in temperature_shapes.items():
+        tensor = data.get(key)
+        if not isinstance(tensor, torch.Tensor):
+            raise ValueError(f"Dataset entry '{key}' must be a torch.Tensor.")
+        if tensor.ndim != 2 or tensor.shape[1] != columns:
+            raise ValueError(
+                f"Dataset entry '{key}' must have shape [N, {columns}], "
+                f"got {tuple(tensor.shape)}."
+            )
+        if tensor.shape[0] == 0:
+            raise ValueError(f"Dataset entry '{key}' must contain at least one row.")
+
+    paired_shapes = (
+        ("sensor_points", "sensor_temperature"),
+        ("sensor_points", "sensor_std"),
+        ("boundary_points", "boundary_temperature"),
+        ("initial_points", "initial_temperature"),
+        ("reference_train_points", "reference_train_temperature"),
+        ("reference_test_points", "reference_test_temperature"),
+    )
+    for points_key, temperature_key in paired_shapes:
+        point_count = data[points_key].shape[0]
+        value_count = data[temperature_key].shape[0]
+        if point_count != value_count:
+            raise ValueError(
+                f"Dataset entries '{points_key}' and '{temperature_key}' "
+                f"must have the same row count, got {point_count} and {value_count}."
+            )
+
+    if not torch.isfinite(
+        torch.cat(
+            [
+                data[key].reshape(-1)
+                for key in (
+                    *point_shapes,
+                    *temperature_shapes,
+                )
+            ]
+        )
+    ).all():
+        raise ValueError("Dataset tensors must contain only finite values.")
+
+
+# ==================================================
 # 5. MODEL EVALUATION
 # ==================================================
 
@@ -244,6 +324,7 @@ def train():
     # --------------------------------------------------
 
     data = load_dataset(device=str(device))
+    validate_training_shapes(data)
 
     print("Dataset loaded successfully.")
 
