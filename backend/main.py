@@ -3,7 +3,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 
@@ -14,11 +17,47 @@ TEMPERATURE_GRID_FILE = DATA_DIR / "temperature_grid.npy"
 app = FastAPI(title="AeroTwin Backend")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:5173"],
     allow_credentials=False,
-    allow_methods=["GET"],
+    allow_methods=["GET", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_query_parameters(request: Request, exc: RequestValidationError) -> JSONResponse:
+    errors = [
+        {
+            "location": ".".join(str(part) for part in error["loc"]),
+            "message": error["msg"],
+            "type": error["type"],
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=422,
+        content=jsonable_encoder(
+            {"detail": "Invalid query parameters", "errors": errors}
+        ),
+    )
+
+
+@app.middleware("http")
+async def reject_unknown_query_parameters(request: Request, call_next):
+    if request.url.path.startswith("/api/") or request.url.path in {
+        "/coordinate_grid.json",
+    }:
+        allowed = {"limit", "offset"}
+        unknown = sorted(set(request.query_params.keys()) - allowed)
+        if unknown:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "detail": "Unknown query parameters",
+                    "parameters": unknown,
+                },
+            )
+    return await call_next(request)
 
 
 def load_coordinate_grid() -> dict[str, Any]:
@@ -39,22 +78,53 @@ def load_temperature_grid() -> list[float]:
         raise HTTPException(status_code=404, detail="Temperature grid data is unavailable") from exc
 
 
+def paginate_coordinates(
+    coordinate_grid: dict[str, Any],
+    offset: int,
+    limit: int | None,
+) -> dict[str, Any]:
+    result = dict(coordinate_grid)
+    points = coordinate_grid.get("points")
+    if isinstance(points, list):
+        paginated = points[offset:] if limit is None else points[offset : offset + limit]
+        result["points"] = paginated
+        shape = coordinate_grid.get("shape")
+        if isinstance(shape, list) and shape:
+            result_shape = list(shape)
+            result_shape[0] = len(paginated)
+            result["shape"] = result_shape
+    return result
+
+
+def paginate_values(values: list[float], offset: int, limit: int | None) -> list[float]:
+    return values[offset:] if limit is None else values[offset : offset + limit]
+
+
 @app.get("/api/coordinates")
 @app.get("/api/coordinate-grid")
 @app.get("/coordinate_grid.json")
-def get_coordinates() -> dict[str, Any]:
-    return load_coordinate_grid()
+def get_coordinates(
+    offset: int = Query(default=0, ge=0),
+    limit: int | None = Query(default=None, ge=1, le=10000),
+) -> dict[str, Any]:
+    return paginate_coordinates(load_coordinate_grid(), offset, limit)
 
 
 @app.get("/api/temperatures")
 @app.get("/api/temperature-data")
-def get_temperatures() -> list[float]:
-    return load_temperature_grid()
+def get_temperatures(
+    offset: int = Query(default=0, ge=0),
+    limit: int | None = Query(default=None, ge=1, le=10000),
+) -> list[float]:
+    return paginate_values(load_temperature_grid(), offset, limit)
 
 
 @app.get("/api/grid-data")
-def get_grid_data() -> dict[str, Any]:
+def get_grid_data(
+    offset: int = Query(default=0, ge=0),
+    limit: int | None = Query(default=None, ge=1, le=10000),
+) -> dict[str, Any]:
     return {
-        "coordinates": load_coordinate_grid(),
-        "temperatures": load_temperature_grid(),
+        "coordinates": paginate_coordinates(load_coordinate_grid(), offset, limit),
+        "temperatures": paginate_values(load_temperature_grid(), offset, limit),
     }
