@@ -1,13 +1,11 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { OrbitControls, Grid } from '@react-three/drei'
 import * as THREE from 'three'
 
 function getHeatColor(t) {
-  // t is normalized between 0 (cool/min) and 1 (hot/max)
   const clamped = Math.max(0, Math.min(1, t))
   const color = new THREE.Color()
-  // Blue (hue ~0.66) -> Green -> Yellow -> Red (hue 0)
   color.setHSL((1 - clamped) * 0.66, 1.0, 0.5)
   return color
 }
@@ -31,7 +29,6 @@ function TurbineBladeMesh({ meshView, gridData }) {
     const geo = new THREE.ExtrudeGeometry(shape, extrudeSettings)
     geo.center()
 
-    // Compute vertex colors from gridData temperatures if available
     const pos = geo.attributes.position
     const count = pos.count
     const colors = new Float32Array(count * 3)
@@ -42,7 +39,6 @@ function TurbineBladeMesh({ meshView, gridData }) {
     const maxT = hasTemps ? Math.max(...temps) : 340
     const range = maxT - minT || 1
 
-    // Map temperature along the blade's z-axis (height after rotation)
     geo.computeBoundingBox()
     const minZ = geo.boundingBox.min.z
     const maxZ = geo.boundingBox.max.z
@@ -69,7 +65,6 @@ function TurbineBladeMesh({ meshView, gridData }) {
   }, [gridData])
 
   const useVertexColors = meshView === 'heatmap'
-
   const meshColor =
     meshView === 'stress'
       ? '#f97316'
@@ -90,7 +85,21 @@ function TurbineBladeMesh({ meshView, gridData }) {
   )
 }
 
-export default function TurbineBladeCanvas({ meshView = 'heatmap', gridData = null }) {
+function CameraController({ resetSignal }) {
+  const controlsRef = useRef()
+
+  useEffect(() => {
+    if (resetSignal > 0 && controlsRef.current) {
+      controlsRef.current.object.position.set(4, 3, 4)
+      controlsRef.current.target.set(0, 0, 0)
+      controlsRef.current.update()
+    }
+  }, [resetSignal])
+
+  return <OrbitControls ref={controlsRef} enableZoom enableRotate enablePan />
+}
+
+export default function TurbineBladeCanvas({ meshView = 'heatmap', gridData = null, resetSignal = 0 }) {
   return (
     <div style={{ width: '100%', height: '500px', borderRadius: '12px', overflow: 'hidden', background: '#0f172a' }}>
       <Canvas camera={{ position: [4, 3, 4], fov: 50 }}>
@@ -101,7 +110,7 @@ export default function TurbineBladeCanvas({ meshView = 'heatmap', gridData = nu
         <TurbineBladeMesh meshView={meshView} gridData={gridData} />
 
         <Grid infiniteGrid fadeDistance={20} sectionColor="#334155" cellColor="#1e293b" />
-        <OrbitControls enableZoom={true} enableRotate={true} enablePan={true} />
+        <CameraController resetSignal={resetSignal} />
       </Canvas>
     </div>
   )
