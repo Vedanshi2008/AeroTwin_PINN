@@ -6,27 +6,15 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 
 DATA_DIR = Path(__file__).resolve().parent / "data" / "generated"
 COORDINATE_GRID_FILE = DATA_DIR / "coordinate_grid.json"
 TEMPERATURE_GRID_FILE = DATA_DIR / "temperature_grid.npy"
 
-app = FastAPI(title="AeroTwin Backend")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
-    allow_credentials=False,
-    allow_methods=["GET", "OPTIONS"],
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-import numpy as np
-
 app = FastAPI(title="AeroTwin PINN API", version="1.0.0")
-
-# Allow React frontend (localhost:5173) to communicate with this backend
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -56,10 +44,18 @@ async def invalid_query_parameters(request: Request, exc: RequestValidationError
 
 @app.middleware("http")
 async def reject_unknown_query_parameters(request: Request, call_next):
-    if request.url.path.startswith("/api/") or request.url.path in {
-        "/coordinate_grid.json",
-    }:
-        allowed = {"limit", "offset"}
+    allowed_parameters = {
+        "/api/coordinates": {"limit", "offset"},
+        "/api/coordinate-grid": {"limit", "offset"},
+        "/coordinate_grid.json": {"limit", "offset"},
+        "/api/temperatures": {"limit", "offset"},
+        "/api/temperature-data": {"limit", "offset"},
+        "/api/grid-data": {"limit", "offset"},
+        "/mesh": {"grid_size"},
+        "/health": set(),
+    }
+    allowed = allowed_parameters.get(request.url.path)
+    if allowed is not None:
         unknown = sorted(set(request.query_params.keys()) - allowed)
         if unknown:
             return JSONResponse(
@@ -112,6 +108,15 @@ def paginate_values(values: list[float], offset: int, limit: int | None) -> list
     return values[offset:] if limit is None else values[offset : offset + limit]
 
 
+@app.get("/health")
+def health_check() -> dict[str, str]:
+    return {
+        "status": "ok",
+        "service": "AeroTwin PINN Backend",
+        "version": "1.0.0",
+    }
+
+
 @app.get("/api/coordinates")
 @app.get("/api/coordinate-grid")
 @app.get("/coordinate_grid.json")
@@ -139,27 +144,18 @@ def get_grid_data(
     return {
         "coordinates": paginate_coordinates(load_coordinate_grid(), offset, limit),
         "temperatures": paginate_values(load_temperature_grid(), offset, limit),
-@app.get("/health")
-def health_check():
-    return {
-        "status": "ok",
-        "service": "AeroTwin PINN Backend",
-        "version": "1.0.0",
     }
 
 
 @app.get("/mesh")
-def get_sample_mesh(grid_size: int = 10):
-    # Generate a 3D coordinate grid (x, y, z) for the turbine blade
+def get_sample_mesh(grid_size: int = Query(default=10, ge=2, le=100)):
     x = np.linspace(0, 1.2, grid_size)
     y = np.linspace(-0.2, 0.2, grid_size)
     z = np.linspace(0, 3.5, grid_size)
-
     X, Y, Z = np.meshgrid(x, y, z, indexing="ij")
     points = np.stack([X.ravel(), Y.ravel(), Z.ravel()], axis=1).tolist()
-
     return {
         "grid_size": grid_size,
         "total_points": len(points),
-        "points": points[:100],  # Preview subset of 3D coordinates
+        "points": points[:100],
     }
