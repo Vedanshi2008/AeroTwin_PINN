@@ -1,3 +1,4 @@
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -5,44 +6,50 @@
   font-family: system-ui, -apple-system, sans-serif;
 }
 
+body {
+  background: #0f172a;
+  color: #f8fafc;
+}
+
 .dashboard-container {
+  min-height: 100vh;
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  background-color: #0f172a;
-  color: #f8fafc;
 }
 
 .dashboard-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 1rem 1.5rem;
-  background-color: #1e293b;
+  padding: 1.2rem 1.8rem;
+  background: #1e293b;
   border-bottom: 1px solid #334155;
+  gap: 1rem;
 }
 
 .dashboard-header h1 {
-  font-size: 1.25rem;
+  font-size: 1.3rem;
 }
 
 .status-badge {
-  background-color: #065f46;
+  background: #064e3b;
   color: #6ee7b7;
-  padding: 0.25rem 0.75rem;
+  padding: 0.45rem 0.9rem;
   border-radius: 999px;
   font-size: 0.85rem;
+  white-space: nowrap;
 }
 
 .dashboard-body {
   display: flex;
   flex: 1;
-  overflow: hidden;
+  min-height: 0;
 }
 
 .sidebar {
-  width: 300px;
-  background-color: #1e293b;
+  width: 310px;
+  flex-shrink: 0;
+  background: #1e293b;
   padding: 1.5rem;
   border-right: 1px solid #334155;
   display: flex;
@@ -50,54 +57,164 @@
   gap: 1.5rem;
 }
 
+.sidebar h2 {
+  font-size: 1.15rem;
+}
+
 .control-group {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.8rem;
 }
 
-.control-group select,
-.control-group input {
-  padding: 0.5rem;
-  border-radius: 6px;
-  background-color: #0f172a;
-  color: #f8fafc;
-  border: 1px solid #475569;
+.control-group label {
+  font-size: 0.95rem;
+}
+
+.control-group input[type="range"] {
+  width: 100%;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+.range-labels {
+  display: flex;
+  justify-content: space-between;
+  color: #94a3b8;
+  font-size: 0.8rem;
 }
 
 .metrics-box {
-  background-color: #0f172a;
+  background: #0f172a;
   padding: 1rem;
-  border-radius: 8px;
+  border-radius: 9px;
   border: 1px solid #334155;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  font-size: 0.9rem;
+  gap: 0.75rem;
+  font-size: 0.88rem;
+}
+
+.metrics-box h3 {
+  color: #38bdf8;
+  font-size: 0.95rem;
+  margin-bottom: 0.2rem;
+}
+
+.metrics-box p {
+  color: #cbd5e1;
+  line-height: 1.5;
+}
+
+.metrics-box strong {
+  color: #f8fafc;
 }
 
 .canvas-area {
   flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  min-width: 0;
   padding: 2rem;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
 }
 
-.canvas-placeholder {
+.heatmap-panel {
   width: 100%;
-  height: 100%;
-  border: 2px dashed #475569;
-  border-radius: 12px;
+  max-width: 1100px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 14px;
+  padding: 1.5rem;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
-  background-color: #1e293b55;
+  gap: 1.5rem;
 }
 
-.subtext {
+.heatmap-heading h2 {
+  font-size: 1.35rem;
+  margin-bottom: 0.4rem;
+}
+
+.heatmap-heading p {
   color: #94a3b8;
   font-size: 0.9rem;
+}
+
+.heatmap-container {
+  width: 100%;
+  overflow: auto;
+  background: #0f172a;
+  padding: 1rem;
+  border-radius: 10px;
+}
+
+.heatmap-grid {
+  display: grid;
+  width: 100%;
+  min-width: 450px;
+  aspect-ratio: 51 / 31;
+  overflow: hidden;
+  border-radius: 5px;
+}
+
+.heatmap-cell {
+  min-width: 0;
+  min-height: 0;
+}
+
+.heatmap-legend {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: 0.85rem;
+  color: #cbd5e1;
+}
+
+.legend-gradient {
+  height: 12px;
+  flex: 1;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    hsl(240, 90%, 55%),
+    hsl(180, 90%, 55%),
+    hsl(120, 90%, 55%),
+    hsl(60, 90%, 55%),
+    hsl(0, 90%, 55%)
+  );
+}
+
+.loading-message {
+  color: #38bdf8;
+  padding: 2rem 0;
+}
+
+.error-message {
+  color: #fca5a5;
+  background: #450a0a;
+  border: 1px solid #991b1b;
+  padding: 1rem;
+  border-radius: 8px;
+}
+
+@media (max-width: 800px) {
+  .dashboard-body {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid #334155;
+  }
+
+  .canvas-area {
+    padding: 1rem;
+  }
+
+  .dashboard-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }

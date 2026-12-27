@@ -1,0 +1,14 @@
+metric,value
+checkpoint_epochs,1000
+alpha_m2_per_s,5e-06
+test_sample_count,3432
+pde_sample_count,512
+reference_formula_mae_K,1.998047810047865e-05
+reference_formula_rmse_K,3.3400283427909017e-05
+reference_formula_max_absolute_error_K,0.0001220703125
+mae_K,13.17876148223877
+rmse_K,16.285640716552734
+max_absolute_error_K,73.60586547851562
+pde_residual_mae_K_per_s,1.4616725444793701
+pde_residual_rmse_K_per_s,1.7357912063598633
+pde_residual_max_abs_K_per_s,4.308032989501953

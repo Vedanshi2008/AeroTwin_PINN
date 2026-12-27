@@ -1,161 +1,191 @@
+﻿from pathlib import Path
 
-import torch
 import matplotlib.pyplot as plt
 import numpy as np
-from pathlib import Path
+import torch
 
-from backend.models.pinn_model import ThermalPINN
 from backend.data.dataset_loader import load_dataset
+from backend.models.pinn_model import ThermalPINN
 
 
-CHECKPOINT = Path("saved_models/thermal_pinn.pth")
-OUTPUT_DIR = Path("results/visualizations")
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CHECKPOINT_PATH = PROJECT_ROOT / "saved_models" / "thermal_pinn_day2.pth"
+GRID_DIR = PROJECT_ROOT / "results" / "temperature_grid"
+OUTPUT_DIR = PROJECT_ROOT / "results" / "visualizations"
+
+SELECTED_TIMES = [0.0, 5.0, 10.0]
 
 
-def main():
+def load_model(device):
+    if not CHECKPOINT_PATH.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {CHECKPOINT_PATH}")
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-
-    device = torch.device("cpu")
-
-    print("Loading AeroTwin dataset...")
-    data = load_dataset(device=device)
-
-    print("Loading trained PINN checkpoint...")
     checkpoint = torch.load(
-        CHECKPOINT,
+        CHECKPOINT_PATH,
         map_location=device,
         weights_only=True,
     )
 
     model = ThermalPINN(
         layers=checkpoint.get("layers", [3, 64, 64, 64, 1])
-    )
+    ).to(device)
 
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
 
-    # Held-out test data
-    points = data["reference_test_points"]
+    return model, checkpoint
 
-    actual = data["reference_test_temperature"]
+
+def create_contour_plot(x, y, temperature, time_value, output_path):
+    fig, ax = plt.subplots(figsize=(10, 6))
+
+    contour = ax.contourf(
+        x,
+        y,
+        temperature,
+        levels=40,
+        cmap="inferno",
+    )
+
+    colorbar = fig.colorbar(contour, ax=ax)
+    colorbar.set_label("Temperature (K)")
+
+    ax.set_xlabel("X Position (m)")
+    ax.set_ylabel("Y Position (m)")
+    ax.set_title(
+        f"PINN Predicted Temperature Contour at t = {time_value:.1f} s"
+    )
+
+    ax.set_aspect("equal")
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+
+    print("Created:", output_path.name)
+
+
+def create_prediction_comparison(data, model, device):
+    points = data["reference_test_points"].to(device)
+    actual = data["reference_test_temperature"].cpu().numpy().flatten()
 
     with torch.no_grad():
-        predicted = model(points)
-
-    points = points.numpy()
-    actual = actual.numpy().flatten()
-    predicted = predicted.numpy().flatten()
+        predicted = model(points).cpu().numpy().flatten()
 
     errors = predicted - actual
     absolute_errors = np.abs(errors)
 
-    rmse = np.sqrt(np.mean(errors ** 2))
-    mae = np.mean(absolute_errors)
+    mae = float(np.mean(absolute_errors))
+    rmse = float(np.sqrt(np.mean(errors ** 2)))
 
-    print("\nTEST RESULTS")
-    print("--------------------------")
-    print("Test samples:", len(actual))
-    print(f"RMSE: {rmse:.4f} K")
-    print(f"MAE: {mae:.4f} K")
+    fig, ax = plt.subplots(figsize=(8, 7))
 
-    # 1. Prediction comparison
-    plt.figure(figsize=(8, 7))
-    plt.scatter(actual, predicted, s=12, alpha=0.5)
+    ax.scatter(actual, predicted, s=12, alpha=0.5)
 
     minimum = min(actual.min(), predicted.min())
     maximum = max(actual.max(), predicted.max())
 
-    plt.plot(
+    ax.plot(
         [minimum, maximum],
         [minimum, maximum],
         "r--",
         label="Perfect prediction",
     )
 
-    plt.xlabel("Reference Temperature (K)")
-    plt.ylabel("Predicted Temperature (K)")
-    plt.title("PINN: Predicted vs Reference")
-    plt.legend()
-    plt.grid(alpha=0.3)
-    plt.tight_layout()
-    plt.savefig(OUTPUT_DIR / "01_prediction_comparison.png", dpi=300)
-    plt.close()
+    ax.set_xlabel("Reference Temperature (K)")
+    ax.set_ylabel("Predicted Temperature (K)")
+    ax.set_title("PINN Prediction vs Reference")
+    ax.legend()
+    ax.grid(alpha=0.3)
 
-    # Select test samples nearest to t = 5 seconds
-    times = points[:, 2]
-    selected_time = np.unique(times)[
-        np.abs(np.unique(times) - 5.0).argmin()
-    ]
-
-    mask = np.isclose(times, selected_time)
-
-    x = points[mask, 0]
-    y = points[mask, 1]
-
-    actual_slice = actual[mask]
-    predicted_slice = predicted[mask]
-    error_slice = absolute_errors[mask]
-
-    print(f"\nPlot time: {selected_time:.4f} seconds")
-    print("Samples in time slice:", len(x))
-
-    # 2. Reference temperature field
-    plt.figure(figsize=(9, 6))
-    plot = plt.scatter(
-        x, y, c=actual_slice, cmap="inferno", s=30
+    fig.tight_layout()
+    fig.savefig(
+        OUTPUT_DIR / "04_prediction_comparison.png",
+        dpi=300,
+        bbox_inches="tight",
     )
-    plt.colorbar(plot, label="Temperature (K)")
-    plt.xlabel("X Position (m)")
-    plt.ylabel("Y Position (m)")
-    plt.title("Reference Temperature Field")
-    plt.tight_layout()
-    plt.savefig(OUTPUT_DIR / "02_reference_temperature.png", dpi=300)
-    plt.close()
+    plt.close(fig)
 
-    # 3. Predicted temperature field
-    plt.figure(figsize=(9, 6))
-    plot = plt.scatter(
-        x, y, c=predicted_slice, cmap="inferno", s=30
+    return mae, rmse, len(actual)
+
+
+def main():
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    device = torch.device("cpu")
+
+    grid_path = GRID_DIR / "temperature_grid.npy"
+    metadata_path = GRID_DIR / "temperature_grid_metadata.json"
+
+    if not grid_path.exists() or not metadata_path.exists():
+        raise FileNotFoundError(
+            "Day 4 temperature grid files are missing. "
+            "Run python -m backend.export_temperature_grid first."
+        )
+
+    print("Loading exported temperature grid...")
+
+    temperature_grid = np.load(grid_path)
+    import json
+
+    with metadata_path.open("r", encoding="utf-8") as file:
+        metadata = json.load(file)
+
+    x = np.asarray(metadata["x_coordinates_m"])
+    y = np.asarray(metadata["y_coordinates_m"])
+    times = np.asarray(metadata["time_coordinates_s"])
+
+    expected_shape = (len(times), len(y), len(x))
+
+    if temperature_grid.shape != expected_shape:
+        raise ValueError(
+            f"Grid shape {temperature_grid.shape} does not match "
+            f"coordinate dimensions {expected_shape}."
+        )
+
+    if not np.isfinite(temperature_grid).all():
+        raise ValueError("Temperature grid contains non-finite values.")
+
+    print("Grid shape:", temperature_grid.shape)
+    print("Generating thermal contour plots...")
+
+    for selected_time in SELECTED_TIMES:
+        time_index = int(np.abs(times - selected_time).argmin())
+        actual_time = float(times[time_index])
+
+        output_path = OUTPUT_DIR / (
+            f"contour_temperature_{actual_time:g}s.png"
+        )
+
+        create_contour_plot(
+            x,
+            y,
+            temperature_grid[time_index],
+            actual_time,
+            output_path,
+        )
+
+    print("\nLoading validated PINN checkpoint...")
+    model, checkpoint = load_model(device)
+
+    print("Loading held-out reference data...")
+    data = load_dataset(device=device)
+
+    mae, rmse, sample_count = create_prediction_comparison(
+        data, model, device
     )
-    plt.colorbar(plot, label="Temperature (K)")
-    plt.xlabel("X Position (m)")
-    plt.ylabel("Y Position (m)")
-    plt.title("PINN Predicted Temperature Field")
-    plt.tight_layout()
-    plt.savefig(OUTPUT_DIR / "03_predicted_temperature.png", dpi=300)
-    plt.close()
 
-    # 4. Absolute error field
-    plt.figure(figsize=(9, 6))
-    plot = plt.scatter(
-        x, y, c=error_slice, cmap="viridis", s=30
-    )
-    plt.colorbar(plot, label="Absolute Error (K)")
-    plt.xlabel("X Position (m)")
-    plt.ylabel("Y Position (m)")
-    plt.title("PINN Absolute Temperature Error")
-    plt.tight_layout()
-    plt.savefig(OUTPUT_DIR / "04_absolute_error.png", dpi=300)
-    plt.close()
+    print("\nVALIDATION SUMMARY")
+    print("------------------")
+    print("Checkpoint:", CHECKPOINT_PATH.name)
+    print("Training epochs:", checkpoint["epochs"])
+    print("Held-out samples:", sample_count)
+    print(f"MAE: {mae:.4f} K")
+    print(f"RMSE: {rmse:.4f} K")
 
-    # 5. Error distribution
-    plt.figure(figsize=(8, 6))
-    plt.hist(errors, bins=40, edgecolor="black")
-    plt.axvline(0, color="red", linestyle="--")
-    plt.xlabel("Prediction Error (K)")
-    plt.ylabel("Frequency")
-    plt.title("PINN Prediction Error Distribution")
-    plt.grid(alpha=0.3)
-    plt.tight_layout()
-    plt.savefig(OUTPUT_DIR / "05_error_distribution.png", dpi=300)
-    plt.close()
+    print("\nDAY 5 VISUALIZATION COMPLETE")
+    print("Output directory:", OUTPUT_DIR)
 
-    print("\nAll five visualizations generated successfully!")
-    print("Output folder:", OUTPUT_DIR.resolve())
-
-    for file in sorted(OUTPUT_DIR.glob("*.png")):
-        print("Created:", file.name)
+    for output_file in sorted(OUTPUT_DIR.glob("*.png")):
+        print("Created:", output_file.name)
 
 
 if __name__ == "__main__":
