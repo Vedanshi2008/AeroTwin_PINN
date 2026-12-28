@@ -12,6 +12,12 @@
 
 The `ThermalPINN` maps `(x, y, t)` coordinates to a temperature prediction in Kelvin. It normalizes the physical inputs and output, uses `tanh` activations for smooth higher-order derivatives, and initializes weights with Xavier-uniform values and biases to zero.
 
+## Dataset loading
+
+`backend.data.dataset_loader.load_dataset()` loads the synthetic thermal PINN archive used by training. Its point tensors have shape `(N, 3)` in `(x, y, t)` order, and temperature/measurement tensors have shape `(N, 1)`. Values are float32; coordinates are in metres, time is in seconds, and temperatures and measurement standard deviations are in kelvin. Incomplete, non-numeric, non-finite, or out-of-domain CSV rows are skipped with a `DatasetWarning`; an empty required table or train/test split raises an error.
+
+The experimental Anemometry, IR, and PIV archives contain Tecplot ASCII `.dat` files and do not share the synthetic PINN schema. Load their point data separately with `load_raw_dataset(zip_path)`. The result maps each `.dat` filename to its values tensor `(N, number_of_variables)`, ordered variable names, recognized native unit labels, and row counts. Values are not converted; an unknown native unit is reported as `None`. Invalid or missing point rows are skipped with a `DatasetWarning`. Layout packages, documents, and spreadsheets in those archives are not parsed.
+
 ## Local Python setup (Windows PowerShell)
 
 Create a virtual environment and install the project dependencies:

@@ -1,6 +1,7 @@
 import json
+import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -9,19 +10,30 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from backend.api import grid_health, router as prediction_api_router
+
 
 DATA_DIR = Path(__file__).resolve().parent / "data" / "generated"
 COORDINATE_GRID_FILE = DATA_DIR / "coordinate_grid.json"
 TEMPERATURE_GRID_FILE = DATA_DIR / "temperature_grid.npy"
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "AEROTWIN_CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+]
 
 app = FastAPI(title="AeroTwin PINN API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(prediction_api_router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -51,6 +63,12 @@ async def reject_unknown_query_parameters(request: Request, call_next):
         "/api/temperatures": {"limit", "offset"},
         "/api/temperature-data": {"limit", "offset"},
         "/api/grid-data": {"limit", "offset"},
+        "/api/health": set(),
+        "/api/metadata": set(),
+        "/api/model-info": set(),
+        "/api/temperature-grid": set(),
+        "/api/temperature-volume-grid": set(),
+        "/api/temperature": {"time_s"},
         "/mesh": {"grid_size"},
         "/health": set(),
     }
@@ -89,7 +107,7 @@ def load_temperature_grid() -> list[float]:
 def paginate_coordinates(
     coordinate_grid: dict[str, Any],
     offset: int,
-    limit: int | None,
+    limit: Optional[int],
 ) -> dict[str, Any]:
     result = dict(coordinate_grid)
     points = coordinate_grid.get("points")
@@ -104,16 +122,23 @@ def paginate_coordinates(
     return result
 
 
-def paginate_values(values: list[float], offset: int, limit: int | None) -> list[float]:
+def paginate_values(
+    values: list[float],
+    offset: int,
+    limit: Optional[int],
+) -> list[float]:
     return values[offset:] if limit is None else values[offset : offset + limit]
 
 
 @app.get("/health")
-def health_check() -> dict[str, str]:
+def health_check() -> dict[str, Any]:
+    prediction_status = grid_health()
     return {
         "status": "ok",
         "service": "AeroTwin PINN Backend",
         "version": "1.0.0",
+        "grid_available": prediction_status["grid_available"],
+        "grid_version": prediction_status.get("grid_version"),
     }
 
 
@@ -122,7 +147,7 @@ def health_check() -> dict[str, str]:
 @app.get("/coordinate_grid.json")
 def get_coordinates(
     offset: int = Query(default=0, ge=0),
-    limit: int | None = Query(default=None, ge=1, le=10000),
+    limit: Optional[int] = Query(default=None, ge=1, le=10000),
 ) -> dict[str, Any]:
     return paginate_coordinates(load_coordinate_grid(), offset, limit)
 
@@ -131,7 +156,7 @@ def get_coordinates(
 @app.get("/api/temperature-data")
 def get_temperatures(
     offset: int = Query(default=0, ge=0),
-    limit: int | None = Query(default=None, ge=1, le=10000),
+    limit: Optional[int] = Query(default=None, ge=1, le=10000),
 ) -> list[float]:
     return paginate_values(load_temperature_grid(), offset, limit)
 
@@ -139,7 +164,7 @@ def get_temperatures(
 @app.get("/api/grid-data")
 def get_grid_data(
     offset: int = Query(default=0, ge=0),
-    limit: int | None = Query(default=None, ge=1, le=10000),
+    limit: Optional[int] = Query(default=None, ge=1, le=10000),
 ) -> dict[str, Any]:
     return {
         "coordinates": paginate_coordinates(load_coordinate_grid(), offset, limit),
