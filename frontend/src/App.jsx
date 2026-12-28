@@ -13,7 +13,7 @@ function App() {
   const [resetSignal, setResetSignal] = useState(0)
 
   useEffect(() => {
-    // 1. Check FastAPI backend health (W2-D4-01)
+    // 1. Check FastAPI backend health
     fetch(`${API_BASE}/health`)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((data) => {
@@ -24,18 +24,34 @@ function App() {
         setApiStatus('offline')
       })
 
-    // 2. Load thermal coordinate grid
-    fetch('/coordinate_grid.json')
+    // 2. Load the coordinate and temperature grids from the API.
+    // Normalize the API's nested grid-data shape for the visualization components.
+    fetch(`${API_BASE}/api/grid-data`)
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         return res.json()
       })
       .then((data) => {
-        setGridData(data)
+        if (!data?.coordinates || !Array.isArray(data?.temperatures)) {
+          throw new Error('Unexpected /api/grid-data response format')
+        }
+        setGridData({
+          ...data.coordinates,
+          temperature: data.temperatures,
+        })
       })
       .catch((err) => {
-        console.error('Failed to load coordinate_grid.json:', err)
-        setGridError(err.message)
+        console.warn('Backend grid-data unavailable; using local grid:', err)
+        fetch('/coordinate_grid.json')
+          .then((res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            return res.json()
+          })
+          .then((data) => setGridData(data))
+          .catch((fallbackError) => {
+            console.error('Failed to load local coordinate grid:', fallbackError)
+            setGridError(fallbackError.message)
+          })
       })
   }, [])
 
