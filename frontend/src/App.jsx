@@ -1,170 +1,453 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import TurbineBladeCanvas from './components/TurbineBladeCanvas'
+import {
+  ERROR_SCALE,
+  FIELD_MODES,
+  THERMAL_SCALE,
+  getThermalValue,
+} from './thermalData'
 import './App.css'
 
 const API_BASE = 'http://127.0.0.1:8000'
+const MAX_TIME = 10
+const MODE_OPTIONS = [
+  { value: FIELD_MODES.PINN, label: 'PINN Prediction' },
+  { value: FIELD_MODES.REFERENCE, label: 'Reference Grid' },
+  { value: FIELD_MODES.ERROR, label: 'Absolute Error' },
+]
+
+function formatTemperature(value, mode) {
+  if (mode === FIELD_MODES.ERROR) {
+    return `${value.toFixed(1)} ΔK / ${value.toFixed(1)} Δ°C`
+  }
+
+  return `${value.toFixed(1)} K / ${(value - 273.15).toFixed(1)} °C`
+}
+
+function MetricValue({ label, value, mode }) {
+  return (
+    <div className="metric-row">
+      <span>{label}</span>
+      <strong>{formatTemperature(value, mode)}</strong>
+    </div>
+  )
+}
 
 function App() {
-  const [timeStep, setTimeStep] = useState(0)
-  const [meshView, setMeshView] = useState('heatmap')
-  const [gridData, setGridData] = useState(null)
-  const [gridError, setGridError] = useState(null)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [fieldMode, setFieldMode] = useState(FIELD_MODES.PINN)
+  const [showMesh, setShowMesh] = useState(false)
+  const [autoRotate, setAutoRotate] = useState(false)
   const [apiStatus, setApiStatus] = useState('checking')
+  const [gridData, setGridData] = useState(null)
+  const [gridStatus, setGridStatus] = useState('loading')
   const [resetSignal, setResetSignal] = useState(0)
+  const timeRef = useRef(0)
 
   useEffect(() => {
-    // 1. Check FastAPI backend health
-    fetch(`${API_BASE}/health`)
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
-      .then((data) => {
-        console.log('Backend /health connected:', data)
-        setApiStatus(data.status === 'ok' ? 'online' : 'offline')
+    const controller = new AbortController()
+
+    const loadLocalGrid = () =>
+      fetch('/coordinate_grid.json', { signal: controller.signal })
+        .then((response) => {
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`)
+          }
+          return response.json()
+        })
+        .then((data) => {
+          if (!Array.isArray(data?.points)) {
+            throw new Error('Unexpected local coordinate grid response format')
+          }
+          setGridData(data)
+          setGridStatus('ready')
+        })
+        .catch((error) => {
+          if (error.name !== 'AbortError') {
+            setGridStatus('unavailable')
+          }
+        })
+
+    fetch(`${API_BASE}/health`, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`)
+        }
+        return response.json()
       })
-      .catch(() => {
-        setApiStatus('offline')
+      .then((data) => {
+        const connected = data.status === 'ok'
+        setApiStatus(connected ? 'online' : 'offline')
+        if (!connected) {
+          loadLocalGrid()
+          return
+        }
+
+        fetch(`${API_BASE}/api/grid-data`, { signal: controller.signal })
+          .then((response) => {
+            if (!response.ok) {
+              throw new Error(`HTTP ${response.status}`)
+            }
+            return response.json()
+          })
+          .then((grid) => {
+            if (!Array.isArray(grid?.coordinates?.points) || !Array.isArray(grid?.temperatures)) {
+              throw new Error('Unexpected grid-data response format')
+            }
+            setGridData({
+              ...grid.coordinates,
+              temperature: grid.temperatures,
+            })
+            setGridStatus('ready')
+          })
+          .catch((error) => {
+            if (error.name !== 'AbortError') {
+              loadLocalGrid()
+            }
+          })
+      })
+      .catch((error) => {
+        if (error.name !== 'AbortError') {
+          setApiStatus('offline')
+          loadLocalGrid()
+        }
       })
 
-    // 2. Load the coordinate and temperature grids from the API.
-    // Normalize the API's nested grid-data shape for the visualization components.
-    fetch(`${API_BASE}/api/grid-data`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return res.json()
-      })
-      .then((data) => {
-        if (!data?.coordinates || !Array.isArray(data?.temperatures)) {
-          throw new Error('Unexpected /api/grid-data response format')
-        }
-        setGridData({
-          ...data.coordinates,
-          temperature: data.temperatures,
-        })
-      })
-      .catch((err) => {
-        console.warn('Backend grid-data unavailable; using local grid:', err)
-        fetch('/coordinate_grid.json')
-          .then((res) => {
-            if (!res.ok) throw new Error(`HTTP ${res.status}`)
-            return res.json()
-          })
-          .then((data) => setGridData(data))
-          .catch((fallbackError) => {
-            console.error('Failed to load local coordinate grid:', fallbackError)
-            setGridError(fallbackError.message)
-          })
-      })
+    return () => controller.abort()
   }, [])
 
-  const temps = Array.isArray(gridData?.temperature) ? gridData.temperature : []
-  const minTemp = temps.length ? Math.min(...temps).toFixed(1) : '--'
-  const maxTemp = temps.length ? Math.max(...temps).toFixed(1) : '--'
-  const pointCount = gridData?.points?.length ?? 0
-  const shapeLabel = Array.isArray(gridData?.shape) ? gridData.shape.join('×') : '--'
+  useEffect(() => {
+    if (!isPlaying) {
+      return undefined
+    }
+
+    const interval = window.setInterval(() => {
+      const nextTime = Math.min(MAX_TIME, Number((timeRef.current + 0.1).toFixed(1)))
+      timeRef.current = nextTime
+      setCurrentTime(nextTime)
+      if (nextTime >= MAX_TIME) {
+        setIsPlaying(false)
+      }
+    }, 100)
+
+    return () => window.clearInterval(interval)
+  }, [isPlaying])
+
+  const readings = useMemo(
+    () =>
+      Array.from({ length: 90 }, (_, index) => {
+        const slice = index % 30
+        const crossSection = Math.floor(index / 30) / 2
+        return getThermalValue(fieldMode, currentTime, slice / 29, crossSection)
+      }),
+    [currentTime, fieldMode],
+  )
+  const telemetry = useMemo(() => {
+    const total = readings.reduce((sum, value) => sum + value, 0)
+    return {
+      minimum: Math.min(...readings),
+      mean: total / readings.length,
+      maximum: Math.max(...readings),
+    }
+  }, [readings])
+  const temperatureMaximum = useMemo(
+    () =>
+      Math.max(
+        ...Array.from({ length: 30 }, (_, index) =>
+          getThermalValue(FIELD_MODES.PINN, currentTime, index / 29, 0.5),
+        ),
+      ),
+    [currentTime],
+  )
+  const errorMode = fieldMode === FIELD_MODES.ERROR
+  const legend = errorMode ? ERROR_SCALE : THERMAL_SCALE
+  const gridPointCount = gridData?.points?.length
+  const gridShape = Array.isArray(gridData?.shape) ? gridData.shape.join(' × ') : null
+  const apiLabel =
+    apiStatus === 'online'
+      ? 'API: Connected'
+      : apiStatus === 'offline'
+        ? 'API: Offline'
+        : 'API: Checking'
 
   return (
-    <div className="dashboard-container">
-      <header className="dashboard-header">
-        <h1>AeroTwin — 3D Turbine Blade Digital Twin</h1>
-        <span className="status-badge">
-          {gridError
-            ? 'Grid Error'
-            : apiStatus === 'online'
-            ? 'API: Online | Grid Loaded'
-            : gridData
-            ? 'Grid Loaded (Local)'
-            : 'Loading...'}
-        </span>
+    <div className="dashboard">
+      <header className="topbar">
+        <a className="brand" href="/" aria-label="AeroTwin dashboard">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M16 5v22M5 16h22M8.2 8.2l15.6 15.6M23.8 8.2 8.2 23.8" />
+              <circle cx="16" cy="16" r="3.4" />
+            </svg>
+          </span>
+          <span className="brand-copy">
+            <strong>AeroTwin</strong>
+            <span>Turbine Blade Thermal Digital Twin</span>
+          </span>
+        </a>
+
+        <div className="header-status" aria-label="System status">
+          <span className={`status-pill api-status ${apiStatus}`}>
+            <span className="status-dot" />
+            {apiLabel}
+          </span>
+          <span className="status-pill model-status">
+            <span className="status-dot" />
+            Thermal Model: Active
+          </span>
+        </div>
       </header>
 
-      <div className="dashboard-body">
-        <aside className="sidebar">
-          <h2>Simulation Controls</h2>
-          <div className="control-group">
-            <label>Time Step (t): {timeStep}s</label>
-            <input
-              type="range"
-              min="0"
-              max="10"
-              step="0.5"
-              value={timeStep}
-              onChange={(e) => setTimeStep(e.target.value)}
-            />
+      <div className="dashboard-layout">
+        <aside className="sidebar" aria-label="Controls and telemetry">
+          <div className="sidebar-heading">
+            <div>
+              <span className="eyebrow">ENGINEERING CONSOLE</span>
+              <h1>Blade analysis</h1>
+            </div>
+            <span className="unit-tag">TB-01</span>
           </div>
 
-          <div className="control-group">
-            <label>Visualization Mode</label>
-            <select value={meshView} onChange={(e) => setMeshView(e.target.value)}>
-              <option value="heatmap">Thermal Heatmap</option>
-              <option value="wireframe">3D Mesh Wireframe</option>
-              <option value="stress">Thermal Stress</option>
-            </select>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setResetSignal((prev) => prev + 1)}
-            style={{
-              width: '100%',
-              padding: '8px 12px',
-              marginBottom: '16px',
-              borderRadius: '8px',
-              border: '1px solid #38bdf8',
-              background: '#0f172a',
-              color: '#38bdf8',
-              cursor: 'pointer',
-              fontWeight: 600,
-            }}
-          >
-            Reset Camera
-          </button>
-
-          <div className="metrics-box">
-            <h3>Blade Telemetry</h3>
-            {gridError ? (
-              <p style={{ color: '#f87171' }}>Error: {gridError}</p>
-            ) : (
-              <>
-                <p>Max Temp: {maxTemp} K</p>
-                <p>Min Temp: {minTemp} K</p>
-                <p>
-                  Grid Points: {pointCount} ({shapeLabel})
-                </p>
-                <p>Backend API: {apiStatus === 'online' ? 'Connected' : 'Local Fallback'}</p>
-              </>
-            )}
-
-            <div style={{ marginTop: '12px' }}>
-              <p style={{ fontSize: '0.85rem', marginBottom: '6px' }}>Thermal Legend</p>
-              <div
-                style={{
-                  height: '10px',
-                  borderRadius: '6px',
-                  background: 'linear-gradient(to right, #0000ff, #00ff00, #ffff00, #ff0000)',
-                }}
-              />
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  fontSize: '0.75rem',
-                  marginTop: '4px',
-                  opacity: 0.85,
-                }}
-              >
-                <span>{minTemp} K</span>
-                <span>{maxTemp} K</span>
+          <section className="panel spec-panel" aria-labelledby="spec-heading">
+            <div className="panel-heading">
+              <div>
+                <span className="eyebrow">COMPONENT</span>
+                <h2 id="spec-heading">Blade mesh specifications</h2>
+              </div>
+              <span className="panel-icon" aria-hidden="true">◈</span>
+            </div>
+            <div className="spec-grid">
+              <div className="spec-item">
+                <span>Slices along height</span>
+                <strong>30</strong>
+              </div>
+              <div className="spec-item">
+                <span>Vertices</span>
+                <strong>2,842</strong>
+              </div>
+              <div className="spec-item">
+                <span>Triangles</span>
+                <strong>4,960</strong>
+              </div>
+              <div className="spec-item">
+                <span>Root to tip twist</span>
+                <strong>28°</strong>
               </div>
             </div>
-          </div>
+            <div className="spec-source-row">
+              <span>Grid points</span>
+              <strong>
+                {gridStatus === 'unavailable'
+                  ? 'Unavailable'
+                  : gridStatus === 'loading'
+                    ? 'Loading…'
+                    : `${gridPointCount?.toLocaleString() ?? 0} (${gridShape ?? '—'})`}
+              </strong>
+            </div>
+          </section>
+
+          <section className="panel" aria-labelledby="view-heading">
+            <div className="panel-heading">
+              <div>
+                <span className="eyebrow">VIEWPORT</span>
+                <h2 id="view-heading">View controls</h2>
+              </div>
+              <span className="panel-icon" aria-hidden="true">⌖</span>
+            </div>
+            <div className="toggle-list">
+              <label className="toggle-row">
+                <span>
+                  <strong>Show mesh (wireframe)</strong>
+                  <small>Wireframe overlay</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={showMesh}
+                  onChange={(event) => setShowMesh(event.target.checked)}
+                />
+                <span className="toggle-track" aria-hidden="true" />
+              </label>
+              <label className="toggle-row">
+                <span>
+                  <strong>Auto-rotate blade</strong>
+                  <small>Continuous rotation</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={autoRotate}
+                  onChange={(event) => setAutoRotate(event.target.checked)}
+                />
+                <span className="toggle-track" aria-hidden="true" />
+              </label>
+            </div>
+            <button
+              className="secondary-button reset-camera-button"
+              type="button"
+              onClick={() => setResetSignal((signal) => signal + 1)}
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M3.5 8.2A6.7 6.7 0 1 1 3.9 13M3.5 3.8v4.7h4.7" />
+              </svg>
+              Reset Camera
+            </button>
+          </section>
+
+          <section className="panel" aria-labelledby="field-heading">
+            <div className="panel-heading">
+              <div>
+                <span className="eyebrow">THERMAL ANALYSIS</span>
+                <h2 id="field-heading">Thermal field</h2>
+              </div>
+              <span className="panel-icon" aria-hidden="true">◉</span>
+            </div>
+            <fieldset className="mode-options">
+              <legend className="visually-hidden">Thermal field mode</legend>
+              {MODE_OPTIONS.map((option) => (
+                <label className="mode-option" key={option.value}>
+                  <input
+                    type="radio"
+                    name="thermal-field"
+                    value={option.value}
+                    checked={fieldMode === option.value}
+                    onChange={() => setFieldMode(option.value)}
+                  />
+                  <span className="radio-mark" aria-hidden="true" />
+                  <span>{option.label}</span>
+                </label>
+              ))}
+            </fieldset>
+          </section>
+
+          <section className="panel timeline-panel" aria-labelledby="timeline-heading">
+            <div className="panel-heading">
+              <div>
+                <span className="eyebrow">TRANSIENT RESPONSE</span>
+                <h2 id="timeline-heading">Simulation timeline</h2>
+              </div>
+              <span className="panel-icon" aria-hidden="true">◷</span>
+            </div>
+            <div className="timeline-value">
+              <span>Simulation time</span>
+              <strong>Time: {currentTime.toFixed(1)} s <span>/ 10.0 s</span></strong>
+            </div>
+            <input
+              className="timeline-slider"
+              type="range"
+              min="0"
+              max={MAX_TIME}
+              step="0.1"
+              value={currentTime}
+              aria-label="Simulation time in seconds"
+              onChange={(event) => {
+                const nextTime = Number(event.target.value)
+                timeRef.current = nextTime
+                setCurrentTime(nextTime)
+              }}
+            />
+            <div className="range-labels">
+              <span>0.0 s</span>
+              <span>10.0 s</span>
+            </div>
+            <div className="timeline-actions">
+              <button
+                className="primary-button"
+                type="button"
+                onClick={() => {
+                  if (currentTime >= MAX_TIME) {
+                    timeRef.current = 0
+                    setCurrentTime(0)
+                  }
+                  setIsPlaying((playing) => !playing)
+                }}
+              >
+                {isPlaying ? (
+                  <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <path d="M6 4.5h3v11H6zM11 4.5h3v11h-3z" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <path d="M6.2 4.4v11.2L15.5 10z" />
+                  </svg>
+                )}
+                {isPlaying ? 'Pause' : 'Play'}
+              </button>
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() => {
+                  setIsPlaying(false)
+                  timeRef.current = 0
+                  setCurrentTime(0)
+                }}
+              >
+                Reset
+              </button>
+            </div>
+          </section>
+
+          <section className="panel telemetry-panel" aria-labelledby="telemetry-heading">
+            <div className="panel-heading">
+              <div>
+                <span className="eyebrow">FIELD MONITOR</span>
+                <h2 id="telemetry-heading">Thermal telemetry</h2>
+              </div>
+              <span className={`condition-pill ${temperatureMaximum > 335 ? 'alert' : 'normal'}`}>
+                <span className="status-dot" />
+                {temperatureMaximum > 335 ? 'Hotspot Alert' : 'Normal'}
+              </span>
+            </div>
+
+            <div className="legend">
+              <div className="legend-title">
+                <span>{errorMode ? 'Absolute error' : 'Temperature'}</span>
+                <span>{errorMode ? 'ΔK' : 'K'}</span>
+              </div>
+              <div className={`legend-gradient ${errorMode ? 'error-gradient' : ''}`} />
+              <div className="legend-labels">
+                <span>{legend.minimum.toFixed(1)} {errorMode ? 'ΔK' : 'K'}</span>
+                <span>{legend.maximum.toFixed(1)} {errorMode ? 'ΔK' : 'K'}</span>
+              </div>
+            </div>
+
+            <div className="metric-list">
+              <MetricValue label={errorMode ? 'Lowest error' : 'Coolest point'} value={telemetry.minimum} mode={fieldMode} />
+              <MetricValue
+                label={errorMode ? 'Mean error' : 'Mean temperature'}
+                value={telemetry.mean}
+                mode={fieldMode}
+              />
+              <MetricValue label={errorMode ? 'Highest error' : 'Hottest point'} value={telemetry.maximum} mode={fieldMode} />
+            </div>
+          </section>
+          <p className="sidebar-footnote">
+            <span className="status-dot" />
+            Blade thermal field updated with simulation time
+          </p>
         </aside>
 
-        <main className="canvas-area">
-          <div style={{ marginBottom: '12px' }}>
-            <p>
-              Active Mode: <strong>{meshView}</strong> | Time: <strong>{timeStep}s</strong>
-            </p>
+        <main className="workspace" aria-label="Interactive turbine blade viewport">
+          <div className="viewport-toolbar">
+            <div>
+              <span className="viewport-kicker">3D VIEWPORT</span>
+              <strong>{MODE_OPTIONS.find((option) => option.value === fieldMode)?.label}</strong>
+            </div>
+            <div className="viewport-indicators">
+              <span className="view-indicator"><span className="status-dot" /> 3D scene active</span>
+              <span className="view-indicator">Orbit · Pan · Zoom</span>
+            </div>
           </div>
-          <TurbineBladeCanvas meshView={meshView} gridData={gridData} resetSignal={resetSignal} />
+          <TurbineBladeCanvas
+            fieldMode={fieldMode}
+            currentTime={currentTime}
+            showMesh={showMesh}
+            autoRotate={autoRotate}
+            resetSignal={resetSignal}
+          />
+          <div className="viewport-caption">
+            <span>TB-01 <i /> Thermal surface</span>
+            <span>Hover over blade to inspect local field</span>
+          </div>
         </main>
       </div>
     </div>
