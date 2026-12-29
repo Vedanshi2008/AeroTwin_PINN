@@ -1,0 +1,58 @@
+{
+  "experiment": "Day 25 Sensor Noise Robustness",
+  "noise_definition": "Added zero-mean Gaussian noise with standard deviation equal to the noise percentage multiplied by the sample standard deviation of the original sensor temperatures.",
+  "random_seed": 42,
+  "alpha": 5e-06,
+  "epochs_per_condition": 1000,
+  "batch_size": 256,
+  "training_collocation_count": 20000,
+  "residual_evaluation_count": 500,
+  "sensor_uncertainty_weighting": true,
+  "results": [
+    {
+      "noise_percent": 0.0,
+      "noise_std_K": 0.0,
+      "training_epochs": 1000,
+      "temperature_metrics": {
+        "mae_K": 13.17876148223877,
+        "rmse_K": 16.285640716552734
+      },
+      "pde_residual": {
+        "sample_count": 500,
+        "mean_absolute_residual": 1.1039376258850098,
+        "rmse_residual": 1.387750267982483,
+        "max_absolute_residual": 5.008066177368164
+      }
+    },
+    {
+      "noise_percent": 2.0,
+      "noise_std_K": 2.742896318435669,
+      "training_epochs": 1000,
+      "temperature_metrics": {
+        "mae_K": 13.18468952178955,
+        "rmse_K": 16.2982120513916
+      },
+      "pde_residual": {
+        "sample_count": 500,
+        "mean_absolute_residual": 1.1058825254440308,
+        "rmse_residual": 1.3899102210998535,
+        "max_absolute_residual": 5.017187595367432
+      }
+    },
+    {
+      "noise_percent": 5.0,
+      "noise_std_K": 6.857241153717041,
+      "training_epochs": 1000,
+      "temperature_metrics": {
+        "mae_K": 13.230257034301758,
+        "rmse_K": 16.37025260925293
+      },
+      "pde_residual": {
+        "sample_count": 500,
+        "mean_absolute_residual": 1.1112743616104126,
+        "rmse_residual": 1.396243691444397,
+        "max_absolute_residual": 5.039112091064453
+      }
+    }
+  ]
+}
