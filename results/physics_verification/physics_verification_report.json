@@ -1,0 +1,48 @@
+{
+    "project": "AeroTwin_PINN",
+    "verification_type": "2D transient heat equation",
+    "dataset_type": "synthetic educational benchmark",
+    "checkpoint": "saved_models/thermal_pinn_day2.pth",
+    "training_epochs": 1000,
+    "alpha_m2_per_s": 5e-06,
+    "physical_parameters": {
+        "thermal_conductivity_W_per_mK": 20.0,
+        "density_kg_per_m3": 8000.0,
+        "specific_heat_J_per_kgK": 500.0,
+        "boundary_temperature_K": 300.0
+    },
+    "boundary_condition_verification": {
+        "mae_K": 11.745549201965332,
+        "rmse_K": 16.165815353393555,
+        "max_abs_error_K": 71.32595825195312,
+        "finite": true
+    },
+    "pde_residual_verification": {
+        "mae_K_per_s": 1.0989429950714111,
+        "rmse_K_per_s": 1.3814078569412231,
+        "max_abs_K_per_s": 5.008066177368164,
+        "finite": true,
+        "sample_count": 512,
+        "sample_method": "first 512 dataset collocation points"
+    },
+    "integral_heat_balance_verification": {
+        "heat_content_initial_K_m2": 3.004229784011841,
+        "heat_content_final_K_m2": 2.783590316772461,
+        "max_abs_balance_error_K_m2_per_s": 0.0025812573730945587,
+        "mean_abs_balance_error_K_m2_per_s": 0.0017180421855300665,
+        "finite": true,
+        "time_intervals": 10
+    },
+    "overall_calculations_finite": true,
+    "physical_acceptance": {
+        "boundary_conditions": "NOT_PASSED",
+        "reason": "Observed boundary drift must be reviewed against an approved acceptance tolerance.",
+        "energy_balance": "MEASURED_THRESHOLD_NOT_DEFINED",
+        "note": "No approved energy-balance acceptance tolerance is specified in the dataset."
+    },
+    "limitations": [
+        "Synthetic educational benchmark, not measured turbine data.",
+        "Integral heat balance is expressed in K*m^2/s, not total energy in joules.",
+        "The report does not establish real turbine safety or engineering validation."
+    ]
+}
