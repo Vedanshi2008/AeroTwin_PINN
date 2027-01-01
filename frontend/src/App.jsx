@@ -10,6 +10,8 @@ import './App.css'
 
 const API_BASE = 'http://127.0.0.1:8000'
 const MAX_TIME = 10
+const TIME_STEP = 0.5
+const SPEED_OPTIONS = [0.5, 1, 2]
 const MODE_OPTIONS = [
   { value: FIELD_MODES.PINN, label: 'PINN Prediction' },
   { value: FIELD_MODES.REFERENCE, label: 'Reference Grid' },
@@ -36,6 +38,7 @@ function MetricValue({ label, value, mode }) {
 function App() {
   const [currentTime, setCurrentTime] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
+  const [playbackSpeed, setPlaybackSpeed] = useState(1)
   const [fieldMode, setFieldMode] = useState(FIELD_MODES.PINN)
   const [showMesh, setShowMesh] = useState(false)
   const [autoRotate, setAutoRotate] = useState(false)
@@ -44,6 +47,12 @@ function App() {
   const [gridStatus, setGridStatus] = useState('loading')
   const [resetSignal, setResetSignal] = useState(0)
   const timeRef = useRef(0)
+
+  const updateTime = (nextValue) => {
+    const clamped = Math.max(0, Math.min(MAX_TIME, Number(nextValue.toFixed(1))))
+    timeRef.current = clamped
+    setCurrentTime(clamped)
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -122,6 +131,7 @@ function App() {
       return undefined
     }
 
+    const tickMs = Math.round(100 / playbackSpeed)
     const interval = window.setInterval(() => {
       const nextTime = Math.min(MAX_TIME, Number((timeRef.current + 0.1).toFixed(1)))
       timeRef.current = nextTime
@@ -129,10 +139,10 @@ function App() {
       if (nextTime >= MAX_TIME) {
         setIsPlaying(false)
       }
-    }, 100)
+    }, tickMs)
 
     return () => window.clearInterval(interval)
-  }, [isPlaying])
+  }, [isPlaying, playbackSpeed])
 
   const readings = useMemo(
     () =>
@@ -339,24 +349,32 @@ function App() {
               step="0.1"
               value={currentTime}
               aria-label="Simulation time in seconds"
-              onChange={(event) => {
-                const nextTime = Number(event.target.value)
-                timeRef.current = nextTime
-                setCurrentTime(nextTime)
-              }}
+              onChange={(event) => updateTime(Number(event.target.value))}
             />
             <div className="range-labels">
               <span>0.0 s</span>
               <span>10.0 s</span>
             </div>
+
             <div className="timeline-actions">
+              <button
+                className="secondary-button"
+                type="button"
+                aria-label="Step backward 0.5 seconds"
+                disabled={currentTime <= 0}
+                onClick={() => {
+                  setIsPlaying(false)
+                  updateTime(timeRef.current - TIME_STEP)
+                }}
+              >
+                −0.5 s
+              </button>
               <button
                 className="primary-button"
                 type="button"
                 onClick={() => {
                   if (currentTime >= MAX_TIME) {
-                    timeRef.current = 0
-                    setCurrentTime(0)
+                    updateTime(0)
                   }
                   setIsPlaying((playing) => !playing)
                 }}
@@ -375,10 +393,46 @@ function App() {
               <button
                 className="secondary-button"
                 type="button"
+                aria-label="Step forward 0.5 seconds"
+                disabled={currentTime >= MAX_TIME}
                 onClick={() => {
                   setIsPlaying(false)
-                  timeRef.current = 0
-                  setCurrentTime(0)
+                  updateTime(timeRef.current + TIME_STEP)
+                }}
+              >
+                +0.5 s
+              </button>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                marginTop: '10px',
+              }}
+            >
+              <div style={{ display: 'flex', gap: '6px' }}>
+                {SPEED_OPTIONS.map((speed) => (
+                  <button
+                    key={speed}
+                    className={playbackSpeed === speed ? 'primary-button' : 'secondary-button'}
+                    type="button"
+                    style={{ padding: '4px 8px', fontSize: '0.75rem' }}
+                    onClick={() => setPlaybackSpeed(speed)}
+                  >
+                    {speed}×
+                  </button>
+                ))}
+              </div>
+              <button
+                className="secondary-button"
+                type="button"
+                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                onClick={() => {
+                  setIsPlaying(false)
+                  updateTime(0)
                 }}
               >
                 Reset
