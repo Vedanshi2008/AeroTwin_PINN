@@ -13,6 +13,10 @@ from pathlib import Path
 import numpy as np
 
 
+REFERENCE_DURATION_SECONDS = 10.0
+REFERENCE_FRAME_COUNT = 21
+
+
 @dataclass(frozen=True)
 class Geometry:
     vertices: np.ndarray
@@ -380,6 +384,276 @@ def export_coordinate_grid(
     return json_path, numpy_path, temperature_numpy_path
 
 
+def generate_reference_time_steps(
+    duration_seconds: float = REFERENCE_DURATION_SECONDS,
+    frame_count: int = REFERENCE_FRAME_COUNT,
+) -> np.ndarray:
+    """Return evenly spaced reference time steps, including both endpoints."""
+    if not np.isfinite(duration_seconds) or duration_seconds <= 0:
+        raise ValueError("duration_seconds must be a finite positive value")
+    if (
+        not isinstance(frame_count, (int, np.integer))
+        or isinstance(frame_count, bool)
+        or frame_count < 2
+    ):
+        raise ValueError("frame_count must be an integer of at least 2")
+    return np.linspace(0.0, float(duration_seconds), int(frame_count), dtype=np.float64)
+
+
+def generate_reference_grid_dataset(
+    points: np.ndarray,
+    duration_seconds: float = REFERENCE_DURATION_SECONDS,
+    frame_count: int = REFERENCE_FRAME_COUNT,
+) -> dict[str, np.ndarray]:
+    """Create pre-computed coordinates and temperatures for each reference frame."""
+    points_array = validate_coordinates(points)
+    time_steps = generate_reference_time_steps(duration_seconds, frame_count)
+
+    bounds_min = points_array.min(axis=0)
+    bounds_max = points_array.max(axis=0)
+    spans = bounds_max - bounds_min
+    normalized = np.empty_like(points_array)
+    for axis in range(3):
+        normalized[:, axis] = (
+            0.5
+            if spans[axis] <= np.finfo(np.float64).eps
+            else (points_array[:, axis] - bounds_min[axis]) / spans[axis]
+        )
+
+    base_temperature = 300.0 + 50.0 * normalized.mean(axis=1)
+    phase = 2.0 * np.pi * time_steps / float(duration_seconds)
+    temperatures = (
+        base_temperature[np.newaxis, :]
+        + 12.0 * np.sin(phase)[:, np.newaxis] * normalized[:, 0][np.newaxis, :]
+        + 7.0 * np.cos(phase)[:, np.newaxis] * normalized[:, 2][np.newaxis, :]
+    )
+    coordinates = np.broadcast_to(
+        points_array,
+        (time_steps.size, *points_array.shape),
+    ).copy()
+
+    return {
+        "time_steps": time_steps,
+        "coordinates": coordinates,
+        "temperatures": temperatures,
+    }
+
+
+def export_reference_grid_dataset(
+    points: np.ndarray,
+    output_dir: str | Path,
+    npz_name: str = "reference_grid_dataset.npz",
+    json_name: str = "reference_grid_dataset.json",
+    duration_seconds: float = REFERENCE_DURATION_SECONDS,
+    frame_count: int = REFERENCE_FRAME_COUNT,
+) -> tuple[Path, Path]:
+    """Export a multi-frame reference dataset as compressed NPZ and JSON."""
+    dataset = generate_reference_grid_dataset(
+        points,
+        duration_seconds=duration_seconds,
+        frame_count=frame_count,
+    )
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    npz_path = directory / npz_name
+    json_path = directory / json_name
+    np.savez_compressed(
+        npz_path,
+        time_steps=dataset["time_steps"],
+        coordinates=dataset["coordinates"],
+        temperatures=dataset["temperatures"],
+    )
+    payload = {
+        "duration_seconds": float(duration_seconds),
+        "frame_count": int(frame_count),
+        "time_steps": dataset["time_steps"].tolist(),
+        "coordinate_shape": list(dataset["coordinates"].shape),
+        "temperature_shape": list(dataset["temperatures"].shape),
+        "coordinates": dataset["coordinates"].tolist(),
+        "temperatures": dataset["temperatures"].tolist(),
+    }
+    json_path.write_text(
+        json.dumps(payload, allow_nan=False),
+        encoding="utf-8",
+    )
+    return npz_path, json_path
+
+
+def verify_reference_grid_dataset_files(
+    output_dir: str | Path,
+    npz_name: str = "reference_grid_dataset.npz",
+    json_name: str = "reference_grid_dataset.json",
+) -> dict:
+    """Load and verify matching NPZ and JSON reference grid artifacts."""
+    directory = Path(output_dir)
+    npz_path = directory / npz_name
+    json_path = directory / json_name
+    if not npz_path.is_file():
+        raise FileNotFoundError(f"Reference NPZ file not found: {npz_path}")
+    if not json_path.is_file():
+        raise FileNotFoundError(f"Reference JSON file not found: {json_path}")
+
+    try:
+        payload = json.loads(json_path.read_text(encoding="utf-8"))
+        with np.load(npz_path, allow_pickle=False) as archive:
+            time_steps = np.asarray(archive["time_steps"], dtype=np.float64)
+            coordinates = np.asarray(archive["coordinates"], dtype=np.float64)
+            temperatures = np.asarray(archive["temperatures"], dtype=np.float64)
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("Unable to load generated reference grid files") from exc
+
+    if not isinstance(payload, dict):
+        raise ValueError("Reference JSON must contain an object")
+    try:
+        json_time_steps = np.asarray(payload["time_steps"], dtype=np.float64)
+        json_coordinates = np.asarray(payload["coordinates"], dtype=np.float64)
+        json_temperatures = np.asarray(payload["temperatures"], dtype=np.float64)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Reference JSON contains invalid array data") from exc
+
+    if time_steps.ndim != 1 or time_steps.size < 2:
+        raise ValueError("Reference NPZ time_steps must have shape (F,)")
+    if coordinates.ndim != 3 or coordinates.shape[2] != 3:
+        raise ValueError("Reference NPZ coordinates must have shape (F, N, 3)")
+    if temperatures.ndim != 2 or temperatures.shape != coordinates.shape[:2]:
+        raise ValueError("Reference NPZ temperatures must have shape (F, N)")
+    if coordinates.shape[0] != time_steps.size:
+        raise ValueError("Reference NPZ frame count differs from time_steps")
+    if not np.isfinite(time_steps).all():
+        raise ValueError("Reference NPZ time_steps must contain finite values")
+    if not np.isfinite(coordinates).all():
+        raise ValueError("Reference NPZ coordinates must contain finite values")
+    if not np.isfinite(temperatures).all():
+        raise ValueError("Reference NPZ temperatures must contain finite values")
+    if not np.array_equal(time_steps, json_time_steps):
+        raise ValueError("Reference NPZ time_steps differ from JSON")
+    if not np.array_equal(coordinates, json_coordinates):
+        raise ValueError("Reference NPZ coordinates differ from JSON")
+    if not np.array_equal(temperatures, json_temperatures):
+        raise ValueError("Reference NPZ temperatures differ from JSON")
+    if payload.get("frame_count") != int(time_steps.size):
+        raise ValueError("Reference JSON frame_count differs from time_steps")
+    if payload.get("coordinate_shape") != list(coordinates.shape):
+        raise ValueError("Reference JSON coordinate_shape differs from coordinates")
+    if payload.get("temperature_shape") != list(temperatures.shape):
+        raise ValueError("Reference JSON temperature_shape differs from temperatures")
+
+    return {
+        "frame_count": int(time_steps.size),
+        "point_count": int(coordinates.shape[1]),
+        "duration_seconds": float(time_steps[-1]),
+        "coordinate_shape": list(coordinates.shape),
+        "temperature_shape": list(temperatures.shape),
+    }
+
+
+def compute_validation_metrics(
+    predictions: np.ndarray,
+    reference: np.ndarray,
+) -> dict:
+    """Compute global and per-frame error metrics for matched prediction arrays."""
+    prediction_array = np.asarray(predictions, dtype=np.float64)
+    reference_array = np.asarray(reference, dtype=np.float64)
+    if prediction_array.ndim != 2 or reference_array.ndim != 2:
+        raise ValueError("Predictions and reference must have shape (F, N)")
+    if prediction_array.shape != reference_array.shape:
+        raise ValueError(
+            "Predictions and reference must have identical shape (F, N)"
+        )
+    if prediction_array.shape[0] == 0 or prediction_array.shape[1] == 0:
+        raise ValueError("Predictions and reference must not be empty")
+    if not np.isfinite(prediction_array).all():
+        raise ValueError("Predictions must contain only finite values")
+    if not np.isfinite(reference_array).all():
+        raise ValueError("Reference values must contain only finite values")
+
+    error = prediction_array - reference_array
+    absolute_error = np.abs(error)
+    squared_error = error * error
+    reference_norm = np.linalg.norm(reference_array, axis=1)
+    error_norm = np.linalg.norm(error, axis=1)
+    per_frame = []
+    for frame_index in range(reference_array.shape[0]):
+        relative_l2 = (
+            0.0
+            if reference_norm[frame_index] == 0.0
+            and error_norm[frame_index] == 0.0
+            else (
+                float(error_norm[frame_index] / reference_norm[frame_index])
+                if reference_norm[frame_index] != 0.0
+                else None
+            )
+        )
+        per_frame.append(
+            {
+                "frame_index": frame_index,
+                "mae": float(np.mean(absolute_error[frame_index])),
+                "rmse": float(np.sqrt(np.mean(squared_error[frame_index]))),
+                "relative_l2": relative_l2,
+                "max_absolute_error": float(np.max(absolute_error[frame_index])),
+            }
+        )
+
+    global_reference_norm = np.linalg.norm(reference_array)
+    global_error_norm = np.linalg.norm(error)
+    global_relative_l2 = (
+        0.0
+        if global_reference_norm == 0.0 and global_error_norm == 0.0
+        else (
+            float(global_error_norm / global_reference_norm)
+            if global_reference_norm != 0.0
+            else None
+        )
+    )
+    return {
+        "global": {
+            "mae": float(np.mean(absolute_error)),
+            "rmse": float(np.sqrt(np.mean(squared_error))),
+            "relative_l2": global_relative_l2,
+            "max_absolute_error": float(np.max(absolute_error)),
+        },
+        "per_frame": per_frame,
+    }
+
+
+def export_validation_metrics_report(
+    predictions: np.ndarray,
+    reference: np.ndarray,
+    output_path: str | Path,
+    time_steps: np.ndarray | None = None,
+    prediction_source: str = "prediction_array",
+    reference_source: str = "reference_array",
+) -> Path:
+    """Compute metrics and export a validation JSON report."""
+    metrics = compute_validation_metrics(predictions, reference)
+    report = {
+        "schema_version": 1,
+        "prediction_source": prediction_source,
+        "reference_source": reference_source,
+        "shape": list(np.asarray(predictions).shape),
+        "global": metrics["global"],
+        "per_frame": metrics["per_frame"],
+    }
+    if time_steps is not None:
+        time_steps_array = np.asarray(time_steps, dtype=np.float64)
+        if time_steps_array.ndim != 1 or time_steps_array.size != len(
+            metrics["per_frame"]
+        ):
+            raise ValueError("time_steps must have one value per frame")
+        if not np.isfinite(time_steps_array).all():
+            raise ValueError("time_steps must contain only finite values")
+        for frame, time_step in zip(report["per_frame"], time_steps_array):
+            frame["time_step"] = float(time_step)
+
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(report, allow_nan=False, indent=2),
+        encoding="utf-8",
+    )
+    return path
+
+
 def verify_coordinate_grid_files(
     output_dir: str | Path,
     json_name: str = "coordinate_grid.json",
@@ -502,6 +776,29 @@ def main() -> None:
         metavar=("CHORD", "SPAN", "THICKNESS"),
         help="Scale the parametric blade to x/y/z dimensions",
     )
+    parser.add_argument(
+        "--reference-duration",
+        type=float,
+        default=REFERENCE_DURATION_SECONDS,
+        help="Reference playback duration in seconds",
+    )
+    parser.add_argument(
+        "--reference-frame-count",
+        type=int,
+        default=REFERENCE_FRAME_COUNT,
+        help="Number of pre-computed reference frames",
+    )
+    parser.add_argument(
+        "--prediction-file",
+        type=Path,
+        help="Prediction .npy or .npz file with shape (F, N)",
+    )
+    parser.add_argument(
+        "--metrics-report",
+        type=Path,
+        default=Path("backend/data/generated/validation_metrics.json"),
+        help="Validation metrics JSON report path",
+    )
     args = parser.parse_args()
 
     if args.geometry:
@@ -547,6 +844,57 @@ def main() -> None:
     print(f"  JSON: {json_path}")
     print(f"  NPY:  {numpy_path}")
     print(f"  Temperature NPY: {temperature_numpy_path}")
+    reference_npz_path, reference_json_path = export_reference_grid_dataset(
+        points,
+        args.output_dir,
+        duration_seconds=args.reference_duration,
+        frame_count=args.reference_frame_count,
+    )
+    reference_verified = verify_reference_grid_dataset_files(args.output_dir)
+    print(
+        "Verified reference dataset "
+        f"({reference_verified['frame_count']} frames, "
+        f"{reference_verified['point_count']} points)"
+    )
+    print(f"  Reference NPZ: {reference_npz_path}")
+    print(f"  Reference JSON: {reference_json_path}")
+    if args.prediction_file:
+        prediction_path = args.prediction_file
+        if prediction_path.suffix.lower() == ".npz":
+            with np.load(prediction_path, allow_pickle=False) as archive:
+                key = "predictions" if "predictions" in archive.files else "temperatures"
+                if key not in archive.files:
+                    raise KeyError(
+                        "Prediction NPZ must contain 'predictions' or 'temperatures'"
+                    )
+                predictions = np.asarray(archive[key], dtype=np.float64)
+        elif prediction_path.suffix.lower() == ".npy":
+            predictions = np.asarray(
+                np.load(prediction_path, allow_pickle=False),
+                dtype=np.float64,
+            )
+        else:
+            raise ValueError("Prediction file must have .npy or .npz suffix")
+        with np.load(
+            args.output_dir / "reference_grid_dataset.npz",
+            allow_pickle=False,
+        ) as reference_archive:
+            reference_temperatures = np.asarray(
+                reference_archive["temperatures"],
+                dtype=np.float64,
+            )
+        report_path = export_validation_metrics_report(
+            predictions,
+            reference_temperatures,
+            args.metrics_report,
+            time_steps=generate_reference_time_steps(
+                args.reference_duration,
+                args.reference_frame_count,
+            ),
+            prediction_source=str(prediction_path),
+            reference_source=str(args.output_dir / "reference_grid_dataset.npz"),
+        )
+        print(f"  Validation metrics: {report_path}")
 
 
 if __name__ == "__main__":
