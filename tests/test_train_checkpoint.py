@@ -1,7 +1,9 @@
+import random
 import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from backend.models.pinn_model import ThermalPINN
@@ -9,12 +11,24 @@ from backend.train import (
     calculate_adaptive_loss_weights,
     load_checkpoint,
     save_checkpoint,
+    set_reproducible_seed,
     validate_training_shapes,
 )
 from backend.data.dataset_loader import load_dataset
 
 
 class TrainingCheckpointTests(unittest.TestCase):
+    def test_seed_reproduces_python_numpy_and_torch_random_streams(self):
+        set_reproducible_seed(123)
+        expected = (random.random(), np.random.random(), torch.rand(1))
+
+        set_reproducible_seed(123)
+        actual = (random.random(), np.random.random(), torch.rand(1))
+
+        self.assertEqual(expected[0], actual[0])
+        self.assertEqual(expected[1], actual[1])
+        torch.testing.assert_close(expected[2], actual[2])
+
     def test_adaptive_weights_keep_losses_finite_and_balance_pde_weight(self):
         low_pde = calculate_adaptive_loss_weights(
             sensor_loss=1.0,

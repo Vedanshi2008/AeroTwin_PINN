@@ -16,6 +16,8 @@ with `python -m backend.export_temperature_grid` if it is missing.
 | --- | --- | --- | --- |
 | `GET` | `/health` | None | Backend readiness, prediction-grid availability, and grid version |
 | `GET` | `/api/health` | None | Prediction-grid health |
+| `GET` | `/predict/point` | `x_m` (0-0.1), `y_m` (0-0.06), `time_s` (0-10) | One cached-checkpoint temperature prediction in Kelvin |
+| `GET` | `/api/predict/point` | `x_m`, `y_m`, `time_s` | Alias for `/predict/point` |
 | `GET` | `/api/metadata` | None | Grid dimensions, axis order, coordinates, time samples, units, and version |
 | `GET` | `/api/temperature` | `time_s` (supported saved time) | One `[y, x]` temperature slice and its coordinates, units, range, and version |
 | `GET` | `/api/temperature-grid` | None | All saved 2D time slices, used for smooth local playback |
@@ -32,12 +34,12 @@ with `python -m backend.export_temperature_grid` if it is missing.
 ## PINN grid contract
 
 The exported NumPy array is ordered `[time, y, x]` and currently has shape
-`[11, 31, 51]`. `/api/temperature?time_s=5` returns a two-dimensional field
+`[21, 31, 51]`. `/api/temperature?time_s=5` returns a two-dimensional field
 with shape `[31, 51]`, plus `x_coordinates_m`, `y_coordinates_m`, the actual
 served time, temperature unit, min/max, and `grid_version`.
 
 Only times listed in `/api/metadata` are supported. The current saved grid
-contains integer seconds from 0 through 10. Unsupported times return HTTP 400;
+contains 21 evenly spaced times from 0 through 10 seconds. Unsupported times return HTTP 400;
 invalid query values return HTTP 422; unavailable or invalid grid artifacts
 return HTTP 503.
 
@@ -51,7 +53,7 @@ response. The frontend validates it against `/api/metadata` and uses the
 in-memory slices during playback instead of requesting and rebuilding the
 large heatmap for every timestep.
 
-`/api/temperature-volume-grid` returns shape `[11, 17, 31, 51]`, ordered
+`/api/temperature-volume-grid` returns shape `[21, 17, 31, 51]`, ordered
 `[time, z, y, x]`. It extends the saved 2D field with a decaying sinusoidal
 depth mode over `z = 0..0.03 m`; the mode is zero at both depth boundaries.
 The depth-mode amplitude is 15 K and its decay uses the benchmark diffusivity,
@@ -67,6 +69,10 @@ per-time ranges, and generation-method disclosure.
 with inputs `(x, y, t)`. It is not a 3D engine solver. The engine geometry and
 any surface mapping are illustrative until independently defined and validated.
 Thermal stress is not calculated.
+
+The point prediction route loads the best checkpoint once (falling back to the
+standard Day 2 checkpoint when needed) and reuses the model for later requests.
+Its coordinates must be within the trained model's input domain.
 
 ## Response errors
 

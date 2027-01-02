@@ -89,6 +89,30 @@ def test_temperature_endpoint_accepts_all_21_grid_times():
     assert response.json()["time_s"] == 0.5
 
 
+def test_point_prediction_endpoint_returns_a_single_kelvin_value():
+    response = client.get(
+        "/predict/point",
+        params={"x_m": 0.05, "y_m": 0.03, "time_s": 5.0},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["x_m"] == 0.05
+    assert result["y_m"] == 0.03
+    assert result["time_s"] == 5.0
+    assert result["temperature_unit"] == "Kelvin"
+    assert isinstance(result["temperature_K"], float)
+
+
+def test_point_prediction_endpoint_rejects_coordinates_outside_model_domain():
+    response = client.get(
+        "/predict/point",
+        params={"x_m": 0.11, "y_m": 0.03, "time_s": 5.0},
+    )
+
+    assert response.status_code == 422
+
+
 def test_temperature_grid_endpoint_returns_all_saved_2d_slices():
     response = client.get("/api/temperature-grid")
 

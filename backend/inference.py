@@ -1,5 +1,9 @@
+from __future__ import annotations
+
 import json
+from functools import lru_cache
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 import torch
@@ -18,13 +22,22 @@ TIME_VALUES = np.linspace(0.0, 10.0, 21, dtype=np.float32)
 BATCH_SIZE = 4096
 
 
-def load_model(device="cpu", checkpoint_path=None):
-    device = torch.device(device)
-    path = Path(checkpoint_path) if checkpoint_path is not None else (
+def resolve_checkpoint_path(checkpoint_path: str | Path | None = None) -> Path:
+    if checkpoint_path is not None:
+        return Path(checkpoint_path)
+    return (
         CHECKPOINT_PATH
         if CHECKPOINT_PATH.is_file()
         else FALLBACK_CHECKPOINT_PATH
     )
+
+
+def load_model(
+    device: str | torch.device = "cpu",
+    checkpoint_path: str | Path | None = None,
+):
+    device = torch.device(device)
+    path = resolve_checkpoint_path(checkpoint_path)
     if not path.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {path}")
 
@@ -37,11 +50,18 @@ def load_model(device="cpu", checkpoint_path=None):
     return model, checkpoint, path
 
 
-def predict_batch(model, points, device="cpu", batch_size=BATCH_SIZE):
+def predict_batch(
+    model: torch.nn.Module,
+    points: Sequence[Sequence[float]] | np.ndarray,
+    device: str | torch.device = "cpu",
+    batch_size: int = BATCH_SIZE,
+) -> np.ndarray:
     """Run batched temperature predictions and return a NumPy array."""
     points_array = np.asarray(points, dtype=np.float32)
     if points_array.ndim != 2 or points_array.shape[1] != 3:
         raise ValueError("points must have shape [N, 3]")
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
 
     device = torch.device(device)
     predictions = []
@@ -58,14 +78,64 @@ def predict_batch(model, points, device="cpu", batch_size=BATCH_SIZE):
     return np.concatenate(predictions, axis=0)
 
 
+def predict_point(
+    model: torch.nn.Module,
+    x_m: float,
+    y_m: float,
+    time_s: float,
+    device: str | torch.device = "cpu",
+) -> float:
+    """Predict one in-domain coordinate using an already-loaded model."""
+    coordinates = np.asarray([x_m, y_m, time_s], dtype=np.float64)
+    if not np.isfinite(coordinates).all():
+        raise ValueError("Point coordinates must be finite.")
+    if not (X_MIN <= x_m <= X_MAX):
+        raise ValueError(f"x_m must be between {X_MIN} and {X_MAX}.")
+    if not (Y_MIN <= y_m <= Y_MAX):
+        raise ValueError(f"y_m must be between {Y_MIN} and {Y_MAX}.")
+    if not (0.0 <= time_s <= 10.0):
+        raise ValueError("time_s must be between 0.0 and 10.0.")
+
+    prediction = predict_batch(
+        model,
+        [[x_m, y_m, time_s]],
+        device=device,
+        batch_size=1,
+    )
+    return float(prediction[0, 0])
+
+
+@lru_cache(maxsize=2)
+def _load_cached_model(checkpoint_path: str, modified_ns: int) -> ThermalPINN:
+    checkpoint = Path(checkpoint_path)
+    if checkpoint.stat().st_mtime_ns != modified_ns:
+        raise RuntimeError(
+            f"Checkpoint changed while loading: {checkpoint}"
+        )
+    model, _, _ = load_model("cpu", checkpoint_path)
+    return model
+
+
+def predict_checkpoint_point(x_m: float, y_m: float, time_s: float) -> float:
+    """Predict one point using a cached best (or fallback) checkpoint."""
+    checkpoint_path = resolve_checkpoint_path()
+    if not checkpoint_path.is_file():
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+    model = _load_cached_model(
+        str(checkpoint_path.resolve()),
+        checkpoint_path.stat().st_mtime_ns,
+    )
+    return predict_point(model, x_m, y_m, time_s)
+
+
 def generate_blade_thermal_grid(
-    model,
-    device="cpu",
-    x_values=None,
-    y_values=None,
-    time_values=None,
-    batch_size=BATCH_SIZE,
-):
+    model: torch.nn.Module,
+    device: str | torch.device = "cpu",
+    x_values: np.ndarray | None = None,
+    y_values: np.ndarray | None = None,
+    time_values: np.ndarray | None = None,
+    batch_size: int = BATCH_SIZE,
+) -> np.ndarray:
     """Generate a batched [time, y, x] thermal grid."""
     x_values = np.asarray(
         x_values if x_values is not None
@@ -108,11 +178,11 @@ def generate_blade_thermal_grid(
 
 
 def generate_temperature_grid(
-    model,
-    device="cpu",
-    x_values=None,
-    y_values=None,
-):
+    model: torch.nn.Module,
+    device: str | torch.device = "cpu",
+    x_values: np.ndarray | None = None,
+    y_values: np.ndarray | None = None,
+) -> np.ndarray:
     """Backward-compatible name for the 21-step inference grid."""
     return generate_blade_thermal_grid(
         model,
@@ -124,9 +194,9 @@ def generate_temperature_grid(
 
 
 def export_temperature_grid(
-    output_dir=OUTPUT_DIR,
-    checkpoint_path=None,
-    batch_size=BATCH_SIZE,
+    output_dir: str | Path = OUTPUT_DIR,
+    checkpoint_path: str | Path | None = None,
+    batch_size: int = BATCH_SIZE,
 ):
     output_dir = Path(output_dir)
     device = torch.device("cpu")

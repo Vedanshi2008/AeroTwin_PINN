@@ -2,7 +2,9 @@
 
 import csv
 import json
+import random
 import torch
+import numpy as np
 import matplotlib.pyplot as plt
 from pathlib import Path
 from typing import overload
@@ -57,6 +59,17 @@ CHECKPOINT_PATH = CHECKPOINT_DIR / "thermal_pinn_boundary2.pth"
 DAY2_CHECKPOINT_PATH = CHECKPOINT_DIR / "thermal_pinn_day2.pth"
 MODEL_CHECKPOINT_PATH = CHECKPOINT_DIR / "model_w1.pt"
 BEST_CHECKPOINT_PATH = CHECKPOINT_DIR / "thermal_pinn_best.pth"
+
+
+def set_reproducible_seed(seed: int = RANDOM_SEED) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
 
 
 def save_checkpoint(path, checkpoint):
@@ -513,10 +526,7 @@ def plot_loss_convergence(history):
 
 def train():
 
-    torch.manual_seed(RANDOM_SEED)
-
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(RANDOM_SEED)
+    set_reproducible_seed(RANDOM_SEED)
 
     device = torch.device(
         "cuda" if torch.cuda.is_available() else "cpu"

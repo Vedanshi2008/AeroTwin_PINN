@@ -64,6 +64,8 @@ async def reject_unknown_query_parameters(request: Request, call_next):
         "/api/temperature-data": {"limit", "offset"},
         "/api/grid-data": {"limit", "offset"},
         "/api/health": set(),
+        "/predict/point": {"x_m", "y_m", "time_s"},
+        "/api/predict/point": {"x_m", "y_m", "time_s"},
         "/api/metadata": set(),
         "/api/model-info": set(),
         "/api/temperature-grid": set(),

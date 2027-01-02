@@ -14,11 +14,24 @@ The `ThermalPINN` maps `(x, y, t)` coordinates to a temperature prediction in Ke
 
 Training uses adaptive data/PDE loss weighting and saves the lowest-loss model as `saved_models/thermal_pinn_best.pth`. Epoch losses and the evolving component weights are exported to `results/day2_training_history.json` and `results/day2_training_history.csv`.
 
-Generate the 21-step temperature grid from the best checkpoint with batched inference:
+Generate the 21-step temperature grid with batched inference. The exporter uses
+the best checkpoint when available and falls back to the standard Day 2 model:
 
 ```powershell
 .\.venv\Scripts\python.exe -m backend.inference
 ```
+
+Compare a data-only neural network with a physics-informed model using the same
+seed, sensor batches, and held-out reference points:
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.ablation --epochs 1000 --seed 42
+```
+
+The side-by-side MAE, RMSE, and MSE are written to
+`results/ablation_comparison.csv` and `results/ablation_comparison.json`.
+For low-latency point queries, call `GET /predict/point?x_m=0.05&y_m=0.03&time_s=5`;
+the checkpoint is loaded once and reused for later requests.
 
 ## Dataset loading
 
@@ -36,7 +49,8 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Verify PyTorch and DeepXDE with the PyTorch backend:
+All Python dependencies are version-pinned in `requirements.txt`. Verify
+PyTorch and DeepXDE with the PyTorch backend:
 
 ```powershell
 $env:DDE_BACKEND = "pytorch"

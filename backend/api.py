@@ -7,6 +7,8 @@ from typing import Any, Optional
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query
 
+from backend.inference import predict_checkpoint_point
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 GRID_DIR = PROJECT_ROOT / "results" / "temperature_grid"
@@ -151,6 +153,27 @@ def _load_validation_metrics() -> Optional[dict[str, float]]:
 @router.get("/api/health")
 def prediction_health() -> dict[str, Any]:
     return grid_health()
+
+
+@router.get("/api/predict/point")
+@router.get("/predict/point")
+def predict_temperature_point(
+    x_m: float = Query(..., ge=0.0, le=0.1),
+    y_m: float = Query(..., ge=0.0, le=0.06),
+    time_s: float = Query(..., ge=0.0, le=10.0),
+) -> dict[str, Any]:
+    try:
+        temperature = predict_checkpoint_point(x_m, y_m, time_s)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    return {
+        "x_m": x_m,
+        "y_m": y_m,
+        "time_s": time_s,
+        "temperature_unit": "Kelvin",
+        "temperature_K": temperature,
+    }
 
 
 @router.get("/api/metadata")
