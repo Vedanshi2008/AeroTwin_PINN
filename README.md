@@ -33,6 +33,10 @@ The side-by-side MAE, RMSE, and MSE are written to
 For low-latency point queries, call `GET /predict/point?x_m=0.05&y_m=0.03&time_s=5`;
 the checkpoint is loaded once and reused for later requests.
 
+See [docs/AI_ML_VIVA_AND_MODEL_CARD.md](docs/AI_ML_VIVA_AND_MODEL_CARD.md) for
+architecture and adaptive-weighting notes, convergence and ablation results,
+model limitations, and a live-demo Q&A guide.
+
 ## Dataset loading
 
 `backend.data.dataset_loader.load_dataset()` loads the synthetic thermal PINN archive used by training. Its point tensors have shape `(N, 3)` in `(x, y, t)` order, and temperature/measurement tensors have shape `(N, 1)`. Values are float32; coordinates are in metres, time is in seconds, and temperatures and measurement standard deviations are in kelvin. Incomplete, non-numeric, non-finite, or out-of-domain CSV rows are skipped with a `DatasetWarning`; an empty required table or train/test split raises an error.
