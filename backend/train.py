@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import csv
+import json
 import torch
 import matplotlib.pyplot as plt
 from pathlib import Path
@@ -38,6 +39,11 @@ LAMBDA_SENSOR = 1.0
 LAMBDA_PDE = 1.0
 LAMBDA_BOUNDARY = 2.0
 LAMBDA_INITIAL = 1.0
+ADAPTIVE_WEIGHT_RATE = 0.05
+ADAPTIVE_WEIGHT_MIN = 0.1
+ADAPTIVE_WEIGHT_MAX = 10.0
+DATA_LOSS_EMA = 0.0
+PDE_LOSS_EMA = 0.0
 
 RANDOM_SEED = 42
 
@@ -50,6 +56,7 @@ CHECKPOINT_DIR = Path("saved_models")
 CHECKPOINT_PATH = CHECKPOINT_DIR / "thermal_pinn_boundary2.pth"
 DAY2_CHECKPOINT_PATH = CHECKPOINT_DIR / "thermal_pinn_day2.pth"
 MODEL_CHECKPOINT_PATH = CHECKPOINT_DIR / "model_w1.pt"
+BEST_CHECKPOINT_PATH = CHECKPOINT_DIR / "thermal_pinn_best.pth"
 
 
 def save_checkpoint(path, checkpoint):
@@ -72,6 +79,7 @@ def load_checkpoint(path, model, optimizer=None, device: str | torch.device = "c
 
 RESULTS_DIR = Path("results")
 HISTORY_PATH = RESULTS_DIR / "day2_training_history.csv"
+HISTORY_JSON_PATH = RESULTS_DIR / "day2_training_history.json"
 LOSS_PLOT_PATH = RESULTS_DIR / "day2_loss_convergence.png"
 
 
@@ -153,6 +161,67 @@ def calculate_sensor_weights(sensor_std):
     weights = (safe_std.mean() / safe_std) ** 2
 
     return weights / weights.mean()
+
+
+def update_adaptive_loss_weights(
+    sensor_loss,
+    pde_loss,
+    lambda_pde=LAMBDA_PDE,
+    lambda_sensor=LAMBDA_SENSOR,
+    data_ema=DATA_LOSS_EMA,
+    pde_ema=PDE_LOSS_EMA,
+    adaptation_rate=ADAPTIVE_WEIGHT_RATE,
+):
+    """Balance data and PDE contributions by adapting their loss weights."""
+    sensor_value = (
+        float(sensor_loss.detach().item())
+        if torch.is_tensor(sensor_loss)
+        else float(sensor_loss)
+    )
+    pde_value = (
+        float(pde_loss.detach().item())
+        if torch.is_tensor(pde_loss)
+        else float(pde_loss)
+    )
+    sensor_value = max(sensor_value, 1e-12)
+    pde_value = max(pde_value, 1e-12)
+
+    if data_ema <= 0.0:
+        data_ema = sensor_value
+    else:
+        data_ema = (1.0 - adaptation_rate) * data_ema + adaptation_rate * sensor_value
+
+    if pde_ema <= 0.0:
+        pde_ema = pde_value
+    else:
+        pde_ema = (1.0 - adaptation_rate) * pde_ema + adaptation_rate * pde_value
+
+    balance_ratio = data_ema / max(pde_ema, 1e-12)
+    adjusted_pde = float(lambda_pde) * (balance_ratio ** adaptation_rate)
+    adjusted_pde = min(
+        ADAPTIVE_WEIGHT_MAX,
+        max(ADAPTIVE_WEIGHT_MIN, adjusted_pde),
+    )
+
+    return {
+        "lambda_sensor": float(lambda_sensor),
+        "lambda_pde": adjusted_pde,
+        "data_loss_ema": data_ema,
+        "pde_loss_ema": pde_ema,
+    }
+
+
+def calculate_adaptive_loss_weights(
+    sensor_loss,
+    pde_loss,
+    lambda_pde=LAMBDA_PDE,
+):
+    """Compatibility helper for adaptive data/PDE weight calculations."""
+    return update_adaptive_loss_weights(
+        sensor_loss,
+        pde_loss,
+        lambda_pde=lambda_pde,
+    )
 
 
 # ==================================================
@@ -338,12 +407,54 @@ def save_training_history(history):
             "pde_loss",
             "boundary_loss",
             "initial_loss",
+            "lambda_sensor",
+            "lambda_pde",
+            "lambda_boundary",
+            "lambda_initial",
         ])
 
         for row in history:
             writer.writerow(row)
 
     print("\nTraining history saved to:", HISTORY_PATH)
+
+
+def save_training_history_json(history, path=HISTORY_JSON_PATH):
+    """Export loss history in the dashboard-friendly epoch record format."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    records = []
+    for row in history:
+        if len(row) >= 10:
+            records.append({
+                "epoch": int(row[0]),
+                "total_loss": float(row[1]),
+                "data_loss": float(row[2]),
+                "pde_loss": float(row[3]),
+                "physics_loss": float(row[4] + row[5]),
+                "sensor_loss": float(row[2]),
+                "boundary_loss": float(row[4]),
+                "initial_loss": float(row[5]),
+                "lambda_sensor": float(row[6]),
+                "lambda_pde": float(row[7]),
+                "lambda_boundary": float(row[8]),
+                "lambda_initial": float(row[9]),
+            })
+        else:
+            records.append({
+                "epoch": int(row[0]),
+                "total_loss": float(row[1]),
+                "data_loss": float(row[2]),
+                "pde_loss": float(row[3]),
+                "physics_loss": float(row[4] + row[5]),
+            })
+
+    with path.open("w", encoding="utf-8") as file:
+        json.dump(records, file, indent=2)
+
+    print("Structured training history saved to:", path)
+    return records
 
 
 # ==================================================
@@ -440,6 +551,7 @@ def train():
         (
             path
             for path in (
+                BEST_CHECKPOINT_PATH,
                 MODEL_CHECKPOINT_PATH,
                 CHECKPOINT_PATH,
                 DAY2_CHECKPOINT_PATH,
@@ -478,8 +590,17 @@ def train():
 
     # Store all epoch losses
     history = []
+    lambda_sensor = LAMBDA_SENSOR
+    lambda_pde = LAMBDA_PDE
+    lambda_boundary = LAMBDA_BOUNDARY
+    lambda_initial = LAMBDA_INITIAL
+    data_loss_ema = DATA_LOSS_EMA
+    pde_loss_ema = PDE_LOSS_EMA
+    best_loss = float("inf")
+    best_epoch = 0
 
     print("Sensor weights calculated.")
+    print("Adaptive loss weighting enabled.")
     print("Starting Day 2 PINN training...\n")
 
     # --------------------------------------------------
@@ -575,11 +696,25 @@ def train():
         # TOTAL PINN LOSS
         # ==============================================
 
+        adaptive_weights = update_adaptive_loss_weights(
+            sensor_loss,
+            pde_loss,
+            lambda_pde=lambda_pde,
+            lambda_sensor=lambda_sensor,
+            data_ema=data_loss_ema,
+            pde_ema=pde_loss_ema,
+            adaptation_rate=ADAPTIVE_WEIGHT_RATE,
+        )
+        lambda_sensor = adaptive_weights["lambda_sensor"]
+        lambda_pde = adaptive_weights["lambda_pde"]
+        data_loss_ema = adaptive_weights["data_loss_ema"]
+        pde_loss_ema = adaptive_weights["pde_loss_ema"]
+
         total_loss = (
-            LAMBDA_SENSOR * sensor_loss
-            + LAMBDA_PDE * pde_loss
-            + LAMBDA_BOUNDARY * boundary_loss
-            + LAMBDA_INITIAL * initial_loss
+            lambda_sensor * sensor_loss
+            + lambda_pde * pde_loss
+            + lambda_boundary * boundary_loss
+            + lambda_initial * initial_loss
         )
 
         total_loss.backward()
@@ -597,7 +732,32 @@ def train():
             pde_loss.item(),
             boundary_loss.item(),
             initial_loss.item(),
+            lambda_sensor,
+            lambda_pde,
+            lambda_boundary,
+            lambda_initial,
         ])
+
+        if total_loss.item() < best_loss:
+            best_loss = total_loss.item()
+            best_epoch = epoch
+            best_checkpoint = {
+                "model_state_dict": model.state_dict(),
+                "optimizer_state_dict": optimizer.state_dict(),
+                "epoch": epoch,
+                "alpha": ALPHA,
+                "epochs": EPOCHS,
+                "layers": [3, 64, 64, 64, 1],
+                "temperature_scale": TEMPERATURE_SCALE,
+                "time_scale": TIME_SCALE,
+                "learning_rate": LEARNING_RATE,
+                "lambda_sensor": lambda_sensor,
+                "lambda_pde": lambda_pde,
+                "lambda_boundary": lambda_boundary,
+                "lambda_initial": lambda_initial,
+                "best_loss": best_loss,
+            }
+            save_checkpoint(BEST_CHECKPOINT_PATH, best_checkpoint)
 
         # ==============================================
         # TRAINING LOGS
@@ -637,10 +797,12 @@ def train():
         "temperature_scale": TEMPERATURE_SCALE,
         "time_scale": TIME_SCALE,
         "learning_rate": LEARNING_RATE,
-        "lambda_sensor": LAMBDA_SENSOR,
-        "lambda_pde": LAMBDA_PDE,
-        "lambda_boundary": LAMBDA_BOUNDARY,
-        "lambda_initial": LAMBDA_INITIAL,
+        "lambda_sensor": lambda_sensor,
+        "lambda_pde": lambda_pde,
+        "lambda_boundary": lambda_boundary,
+        "lambda_initial": lambda_initial,
+        "best_epoch": best_epoch,
+        "best_loss": best_loss if best_loss != float("inf") else None,
     }
 
     save_checkpoint(CHECKPOINT_PATH, checkpoint)
@@ -650,12 +812,16 @@ def train():
     print("\nDay 2 model saved to:", CHECKPOINT_PATH)
     print("Day 2 model checkpoint saved to:", DAY2_CHECKPOINT_PATH)
     print("Week 1 model checkpoint saved to:", MODEL_CHECKPOINT_PATH)
+    print("Best model checkpoint saved to:", BEST_CHECKPOINT_PATH)
+    if best_epoch:
+        print(f"Best epoch: {best_epoch} | Best total loss: {best_loss:.6f}")
 
     # ==================================================
-    # 12. SAVE CSV AND LOSS GRAPH
+    # 12. SAVE CSV, JSON, AND LOSS GRAPH
     # ==================================================
 
     save_training_history(history)
+    save_training_history_json(history)
     plot_loss_convergence(history)
 
     # ==================================================

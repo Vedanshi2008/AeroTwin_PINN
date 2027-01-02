@@ -60,10 +60,10 @@ def test_prediction_metadata_describes_grid_axes_and_units():
 
     assert response.status_code == 200
     metadata = response.json()
-    assert metadata["grid_shape"] == [11, 31, 51]
+    assert metadata["grid_shape"] == [21, 31, 51]
     assert metadata["array_dimension_order"] == ["time", "y", "x"]
     assert metadata["temperature_unit"] == "Kelvin"
-    assert len(metadata["time_coordinates_s"]) == 11
+    assert len(metadata["time_coordinates_s"]) == 21
     assert metadata["grid_version"]
 
 
@@ -82,10 +82,11 @@ def test_temperature_endpoint_returns_the_requested_grid_slice():
     assert result["temperature_K"] != baseline.json()["temperature_K"]
 
 
-def test_temperature_endpoint_rejects_unsupported_half_seconds():
+def test_temperature_endpoint_accepts_all_21_grid_times():
     response = client.get("/api/temperature", params={"time_s": 0.5})
 
-    assert response.status_code == 400
+    assert response.status_code == 200
+    assert response.json()["time_s"] == 0.5
 
 
 def test_temperature_grid_endpoint_returns_all_saved_2d_slices():
@@ -93,8 +94,8 @@ def test_temperature_grid_endpoint_returns_all_saved_2d_slices():
 
     assert response.status_code == 200
     result = response.json()
-    assert result["grid_shape"] == [11, 31, 51]
-    assert len(result["temperature_grid_K"]) == 11
+    assert result["grid_shape"] == [21, 31, 51]
+    assert len(result["temperature_grid_K"]) == 21
     assert result["temperature_grid_K"][0] != result["temperature_grid_K"][-1]
     assert result["temperature_grid_K"][0][0][0] == client.get(
         "/api/temperature",
@@ -108,7 +109,7 @@ def test_synthetic_volume_grid_has_a_varying_depth_axis_and_keeps_2d_boundaries(
     assert response.status_code == 200
     result = response.json()
     volume = result["temperature_volume_K"]
-    assert result["grid_shape"] == [11, 17, 31, 51]
+    assert result["grid_shape"] == [21, 17, 31, 51]
     assert result["array_dimension_order"] == ["time", "z", "y", "x"]
     assert result["is_synthetic"] is True
     assert result["data_source"] == "synthetic 3D extension of the saved 2D PINN grid"
@@ -120,7 +121,7 @@ def test_synthetic_volume_grid_has_a_varying_depth_axis_and_keeps_2d_boundaries(
     )
     assert boundary_difference < 1e-4
     initial_depth_offset = volume[0][8][0][0] - volume[0][0][0][0]
-    final_depth_offset = volume[10][8][0][0] - volume[10][0][0][0]
+    final_depth_offset = volume[20][8][0][0] - volume[20][0][0][0]
     assert initial_depth_offset > final_depth_offset
 
 

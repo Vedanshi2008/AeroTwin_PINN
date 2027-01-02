@@ -12,6 +12,14 @@
 
 The `ThermalPINN` maps `(x, y, t)` coordinates to a temperature prediction in Kelvin. It normalizes the physical inputs and output, uses `tanh` activations for smooth higher-order derivatives, and initializes weights with Xavier-uniform values and biases to zero.
 
+Training uses adaptive data/PDE loss weighting and saves the lowest-loss model as `saved_models/thermal_pinn_best.pth`. Epoch losses and the evolving component weights are exported to `results/day2_training_history.json` and `results/day2_training_history.csv`.
+
+Generate the 21-step temperature grid from the best checkpoint with batched inference:
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.inference
+```
+
 ## Dataset loading
 
 `backend.data.dataset_loader.load_dataset()` loads the synthetic thermal PINN archive used by training. Its point tensors have shape `(N, 3)` in `(x, y, t)` order, and temperature/measurement tensors have shape `(N, 1)`. Values are float32; coordinates are in metres, time is in seconds, and temperatures and measurement standard deviations are in kelvin. Incomplete, non-numeric, non-finite, or out-of-domain CSV rows are skipped with a `DatasetWarning`; an empty required table or train/test split raises an error.

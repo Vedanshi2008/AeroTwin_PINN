@@ -5,11 +5,33 @@ from pathlib import Path
 import torch
 
 from backend.models.pinn_model import ThermalPINN
-from backend.train import load_checkpoint, save_checkpoint, validate_training_shapes
+from backend.train import (
+    calculate_adaptive_loss_weights,
+    load_checkpoint,
+    save_checkpoint,
+    validate_training_shapes,
+)
 from backend.data.dataset_loader import load_dataset
 
 
 class TrainingCheckpointTests(unittest.TestCase):
+    def test_adaptive_weights_keep_losses_finite_and_balance_pde_weight(self):
+        low_pde = calculate_adaptive_loss_weights(
+            sensor_loss=1.0,
+            pde_loss=0.01,
+            lambda_pde=1.0,
+        )
+        high_pde = calculate_adaptive_loss_weights(
+            sensor_loss=0.01,
+            pde_loss=1.0,
+            lambda_pde=1.0,
+        )
+
+        self.assertGreater(low_pde["lambda_pde"], high_pde["lambda_pde"])
+        self.assertTrue(
+            0.0 < low_pde["lambda_pde"] < float("inf")
+        )
+
     def test_validates_end_to_end_dataset_shapes(self):
         data = load_dataset()
         validate_training_shapes(data)

@@ -1,10 +1,17 @@
 {
     "project": "AeroTwin_PINN",
-    "description": "PINN-predicted temperature field for the synthetic 2D transient heat-transfer benchmark.",
+    "description": "Batched PINN-predicted 2D blade thermal field.",
     "checkpoint": "saved_models/thermal_pinn_day2.pth",
     "training_epochs": 1000,
+    "best_epoch": null,
+    "adaptive_loss_weights": {
+        "lambda_sensor": 1.0,
+        "lambda_pde": 1.0,
+        "lambda_boundary": 2.0,
+        "lambda_initial": 1.0
+    },
     "grid_shape": [
-        11,
+        21,
         31,
         51
     ],
@@ -107,27 +114,33 @@
     ],
     "time_coordinates_s": [
         0.0,
+        0.5,
         1.0,
+        1.5,
         2.0,
+        2.5,
         3.0,
+        3.5,
         4.0,
+        4.5,
         5.0,
+        5.5,
         6.0,
+        6.5,
         7.0,
+        7.5,
         8.0,
+        8.5,
         9.0,
+        9.5,
         10.0
     ],
-    "grid_spacing_m": {
-        "x": 0.0020000000949949026,
-        "y": 0.0020000000949949026
-    },
     "temperature_statistics_K": {
-        "minimum": 224.9447021484375,
+        "minimum": 224.94473266601562,
         "maximum": 805.78564453125,
-        "mean": 472.50543212890625
+        "mean": 472.46942138671875
     },
-    "prediction_count": 17391,
+    "prediction_count": 33201,
     "finite_values": true,
     "data_file": "temperature_grid.npy"
 }

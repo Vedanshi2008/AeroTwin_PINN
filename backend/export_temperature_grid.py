@@ -8,12 +8,17 @@ from backend.models.pinn_model import ThermalPINN
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CHECKPOINT_PATH = PROJECT_ROOT / "saved_models" / "thermal_pinn_day2.pth"
+BEST_CHECKPOINT_PATH = PROJECT_ROOT / "saved_models" / "thermal_pinn_best.pth"
+CHECKPOINT_PATH = (
+    BEST_CHECKPOINT_PATH
+    if BEST_CHECKPOINT_PATH.is_file()
+    else PROJECT_ROOT / "saved_models" / "thermal_pinn_day2.pth"
+)
 OUTPUT_DIR = PROJECT_ROOT / "results" / "temperature_grid"
 
 X_MIN, X_MAX, X_POINTS = 0.0, 0.1, 51
 Y_MIN, Y_MAX, Y_POINTS = 0.0, 0.06, 31
-TIME_VALUES = np.arange(0.0, 11.0, 1.0, dtype=np.float32)
+TIME_VALUES = np.linspace(0.0, 10.0, 21, dtype=np.float32)
 
 BATCH_SIZE = 4096
 
@@ -128,7 +133,7 @@ def main():
             "PINN-predicted temperature field for the synthetic "
             "2D transient heat-transfer benchmark."
         ),
-        "checkpoint": "saved_models/thermal_pinn_day2.pth",
+        "checkpoint": str(CHECKPOINT_PATH.relative_to(PROJECT_ROOT)).replace("\\", "/"),
         "training_epochs": int(checkpoint["epochs"]),
         "grid_shape": list(temperature.shape),
         "array_dimension_order": ["time", "y", "x"],
